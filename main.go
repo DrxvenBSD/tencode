@@ -20,8 +20,10 @@ Usage:
 
 Run T-encode without a file name (or double-click tencode.exe) to open the
 home menu. From there you can encode or cut a video, change the default
-settings for new videos, or read the help. You can also drop a video file or
-a folder onto tencode.exe.
+settings for new videos, pick a theme, or read the help. T-encode remembers
+the theme, the icon mode and the video defaults you pick for the next start,
+and it can save the video defaults as presets. You can also drop a
+video file or a folder onto tencode.exe.
 
 Keys (home):
   Up/Down             move
@@ -31,8 +33,14 @@ Keys (home):
 Keys (settings):
   Up/Down             move between settings
   Left/Right          change a setting
-  Enter               edit a text field, cycle an option, or start encoding
+  Enter               edit a text field, open the Presets page on Preset, or start encoding
   Esc                 back to the home menu
+  q                   quit
+
+Keys (presets):
+  Up/Down             move between rows
+  Enter               use a preset, save the current settings, or delete the active preset
+  Esc                 back to settings
   q                   quit
 
 Keys (cut):
@@ -160,12 +168,28 @@ func pickerStartDir(wd, exe, home string) string {
 	return wd
 }
 
-// runProgram starts the full-screen TUI. When no video was given on the
-// command line (usageOnNoTTY), a failure to open a terminal falls back to the
-// plain usage message so scripts and pipes still get a useful error.
+// teaRun starts the full-screen TUI with m and returns the final model and
+// the program error. Tests replace it with a stub to check the startup path
+// without opening a terminal.
+var teaRun = func(m *model) (tea.Model, error) {
+	return tea.NewProgram(m).Run()
+}
+
+// runProgram loads the saved settings and starts the full-screen TUI. When no
+// video was given on the command line (usageOnNoTTY), a failure to open a
+// terminal falls back to the plain usage message so scripts and pipes still
+// get a useful error.
 func runProgram(m *model, stderr io.Writer, usageOnNoTTY bool) int {
-	p := tea.NewProgram(m)
-	finalModel, err := p.Run()
+	// The theme, icon mode, video defaults and presets from the last run come
+	// from the settings file.
+	m.loadSettings(settingsPath())
+	// A video given on the command line was adopted before the settings were
+	// loaded. Adopt it again so the loaded defaults or active preset reach the
+	// encode form and the output path.
+	if m.state == stateSettings && m.media.InputPath != "" {
+		m.adoptMedia(m.media)
+	}
+	finalModel, err := teaRun(m)
 	if fm, ok := finalModel.(*model); ok {
 		fm.shutdown()
 	}

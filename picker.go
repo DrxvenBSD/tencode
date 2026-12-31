@@ -69,12 +69,27 @@ type probeDoneMsg struct {
 // example when T-encode is started with a folder. Esc returns to the home page.
 func newPickerModel(catalog EncoderCatalog, dir string) *model {
 	m := newHomeModel(catalog, dir)
-	m.picker = newPickerState(dir)
+	m.picker = m.newPickerState(dir)
 	m.resizeComponents()
 	return m
 }
 
-func newPickerState(dir string) *pickerState {
+// pickerInputStyles returns the styles of the path field. The cursor uses the
+// accent color of the current picker.
+func (m *model) pickerInputStyles(cursor color.Color) textinput.Styles {
+	state := m.inputStyleState(m.pal().base, m.pal().bright)
+	return textinput.Styles{
+		Focused: state,
+		Blurred: state,
+		Cursor: textinput.CursorStyle{
+			Color: cursor,
+			Shape: tea.CursorBlock,
+			Blink: true,
+		},
+	}
+}
+
+func (m *model) newPickerState(dir string) *pickerState {
 	if strings.TrimSpace(dir) == "" {
 		if wd, err := os.Getwd(); err == nil {
 			dir = wd
@@ -92,16 +107,7 @@ func newPickerState(dir string) *pickerState {
 	ti.Placeholder = "folder or video path"
 	ti.CharLimit = 1024
 	ti.ShowSuggestions = false
-	state := inputStyleState(colBase, colBright)
-	ti.SetStyles(textinput.Styles{
-		Focused: state,
-		Blurred: state,
-		Cursor: textinput.CursorStyle{
-			Color: colCyan,
-			Shape: tea.CursorBlock,
-			Blink: true,
-		},
-	})
+	ti.SetStyles(m.pickerInputStyles(m.pal().blue))
 
 	ps := &pickerState{dir: filepath.Clean(dir), pathInput: ti}
 	ps.load()
@@ -315,6 +321,7 @@ func (m *model) startPickerPathEdit() tea.Cmd {
 	ps.editing = true
 	ps.err = ""
 	ps.pathInput.SetValue("")
+	ps.pathInput.SetStyles(m.pickerInputStyles(m.accent()))
 	m.resizeComponents()
 	return ps.pathInput.Focus()
 }
@@ -474,20 +481,20 @@ func (m *model) pickerNoteGroups(ps *pickerState, bw int) [][]string {
 		// even when a long error message needs the rest of the note budget.
 		var errLines []string
 		if ps.err != "" {
-			errLines = centeredNote("! ", colRed, ps.err, colText, bw)
+			errLines = m.centeredNote("! ", m.pal().red, ps.err, m.pal().text, bw)
 		}
-		cmd := st("/ ", colCyan, colBase, true) + ps.pathInput.View()
-		return [][]string{errLines, {centerANSI(cmd, bw, colBase)}}
+		cmd := st("/ ", m.accent(), m.pal().base, true) + ps.pathInput.View()
+		return [][]string{errLines, {centerANSI(cmd, bw, m.pal().base)}}
 	}
 	if ps.probing {
 		name := filepath.Base(ps.probePath)
-		return [][]string{centeredNote("• ", colCyan, "Opening "+name+"…", colText, bw)}
+		return [][]string{m.centeredNote("• ", m.accent(), "Opening "+name+"…", m.pal().text, bw)}
 	}
 	var status []string
 	if ps.err != "" {
-		status = centeredNote("! ", colRed, ps.err, colText, bw)
+		status = m.centeredNote("! ", m.pal().red, ps.err, m.pal().text, bw)
 	} else if ps.videoCount() == 0 {
-		status = centeredNote("• ", colCyan, "No video files in this folder. Press ← to go up, / to type a path, or ~ for your home folder.", colMuted, bw)
+		status = m.centeredNote("• ", m.accent(), "No video files in this folder. Press ← to go up, / to type a path, or ~ for your home folder.", m.pal().muted, bw)
 	}
 	return [][]string{status}
 }
@@ -521,12 +528,12 @@ func (m *model) renderPickerView() []string {
 		active = ps.cursor - ps.scroll
 	}
 	rows := m.pickerRows(ps, vis)
-	panel := m.renderPanel("Open video", colBlue, colBorder, rows, active)
+	panel := m.renderPanel("Open video", m.accent(), m.pal().border, rows, active)
 
 	compactFixed := 2 + 1 + len(panel)
 	withLogo := m.useLogo(compactFixed+len(notes), bodyRows)
 	lines := m.pickerHeader(withLogo, ps)
-	lines = append(lines, fitANSI("", bw, colBase))
+	lines = append(lines, fitANSI("", bw, m.pal().base))
 	lines = append(lines, panel...)
 	lines = append(lines, notes...)
 	return lines
@@ -536,22 +543,22 @@ func (m *model) pickerHeader(withLogo bool, ps *pickerState) []string {
 	bw := m.blockWidth()
 	lines := make([]string, 0, logoHeight+2)
 	if withLogo {
-		lines = append(lines, logoLines(bw)...)
-		lines = append(lines, fitANSI("", bw, colBase))
+		lines = append(lines, m.logoLines(bw)...)
+		lines = append(lines, fitANSI("", bw, m.pal().base))
 	}
-	lines = append(lines, centerANSI(st("Open a video", colBright, colBase, true), bw, colBase))
+	lines = append(lines, centerANSI(st("Open a video", m.pal().bright, m.pal().base, true), bw, m.pal().base))
 	dir := ps.dir
 	if dir == "" {
 		dir = "."
 	}
-	lines = append(lines, centerANSI(st(ellipsizeMiddle(dir, bw), colMuted, colBase, false), bw, colBase))
+	lines = append(lines, centerANSI(st(ellipsizeMiddle(dir, bw), m.pal().muted, m.pal().base, false), bw, m.pal().base))
 	return lines
 }
 
 func (m *model) pickerRows(ps *pickerState, vis int) []string {
 	iw := m.innerWidth()
 	if len(ps.entries) == 0 {
-		return []string{fitANSI(st("  (empty folder)", colMuted, colBase, false), iw, colBase)}
+		return []string{fitANSI(st("  (empty folder)", m.pal().muted, m.pal().base, false), iw, m.pal().base)}
 	}
 	end := ps.scroll + vis
 	if end > len(ps.entries) {
@@ -568,36 +575,37 @@ func (m *model) pickerRow(ps *pickerState, i int) string {
 	iw := m.innerWidth()
 	e := ps.entries[i]
 	active := i == ps.cursor
-	bg := color.Color(colBase)
+	bg := color.Color(m.pal().base)
 	if active {
-		bg = colRowBg
+		bg = m.pal().rowBg
 	}
 	dimmed := ps.probing
 
+	acc := m.accent()
 	icon := "  "
-	iconColor := color.Color(colMuted)
+	iconColor := color.Color(m.pal().muted)
 	name := e.name
-	nameColor := color.Color(colText)
+	nameColor := color.Color(m.pal().text)
 	switch e.kind {
 	case entryParent:
 		icon = "↑ "
 		name = "../"
-		nameColor = colMuted
+		nameColor = m.pal().muted
 	case entryDir:
 		icon = "▸ "
-		iconColor = colBlue
+		iconColor = acc
 		name = e.name + string(filepath.Separator)
-		nameColor = colBlue
+		nameColor = acc
 	}
 	if active {
-		nameColor = colBright
+		nameColor = m.pal().bright
 		if e.kind == entryDir {
-			iconColor = colCyan
+			iconColor = acc
 		}
 	}
 	if dimmed {
-		iconColor = colMuted
-		nameColor = colMuted
+		iconColor = m.pal().muted
+		nameColor = m.pal().muted
 	}
 
 	iconW := 2
@@ -611,12 +619,12 @@ func (m *model) pickerRow(ps *pickerState, i int) string {
 		sizeText = formatBytes(e.size)
 	}
 	bold := active && !dimmed
-	line := focusPrefix(active, bg) +
+	line := m.focusPrefix(active, bg) +
 		st(icon, iconColor, bg, bold) +
 		st(name, nameColor, bg, bold && e.kind != entryParent) +
 		bgSpaces(maxInt(0, nameW-ansi.StringWidth(name)), bg) +
 		bgSpaces(2, bg) +
-		st(fmt.Sprintf("%*s", pickerSizeWidth, sizeText), colMuted, bg, false) +
-		st(" ", colMuted, bg, false)
+		st(fmt.Sprintf("%*s", pickerSizeWidth, sizeText), m.pal().muted, bg, false) +
+		st(" ", m.pal().muted, bg, false)
 	return fitANSI(line, iw, bg)
 }

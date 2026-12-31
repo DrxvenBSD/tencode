@@ -97,7 +97,7 @@ func TestPickerListsFoldersAndVideos(t *testing.T) {
 	}
 	plain := assertScreenShape(t, m, 100, 32)
 	for _, want := range []string{
-		"T-encode · open video",
+		"T-encode · ▶ open video",
 		"● READY",
 		"█████",
 		"Open a video",
@@ -121,7 +121,7 @@ func TestPickerListsFoldersAndVideos(t *testing.T) {
 		}
 	}
 	lines := strings.Split(plain, "\n")
-	if !strings.Contains(lines[0], "T-encode · open video") || !strings.Contains(lines[0], "● READY") {
+	if !strings.Contains(lines[0], "T-encode · ▶ open video") || !strings.Contains(lines[0], "● READY") {
 		t.Errorf("header missing section or state badge: %q", lines[0])
 	}
 	for i, line := range lines[1 : len(lines)-1] {
@@ -265,7 +265,7 @@ func TestPickerProbeSuccessOpensSettings(t *testing.T) {
 		t.Errorf("WindowTitle = %q", m.View().WindowTitle)
 	}
 	plain := assertScreenShape(t, m, 100, 32)
-	for _, want := range []string{"T-encode · settings", " 1/8 ● READY", "b_clip.mp4", "╭─ Settings ", "[↑/↓] move  [←/→] change  [enter] edit/start  [esc] home  [q] quit", "PLAN  CRF 23 quality"} {
+	for _, want := range []string{"T-encode · ▶ encode", " 1/8 ● READY", "b_clip.mp4", "╭─ Settings ", "[↑/↓] move  [←/→] change  [enter] edit/start  [esc] home  [q] quit", "PLAN  CRF 23 quality"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("settings view after pick missing %q:\n%s", want, plain)
 		}

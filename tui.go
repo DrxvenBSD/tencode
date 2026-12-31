@@ -35,6 +35,20 @@ const (
 	settingLabelWidth = 16
 )
 
+// Plain-symbol icons for the home menu and the screen headers. They come
+// from common Unicode blocks (ASCII, Geometric Shapes, Dingbats, and
+// Miscellaneous Symbols), so they show in almost every terminal without a
+// special icon font.
+const (
+	iconEncode   = "▶"
+	iconCut      = "✂"
+	iconSettings = "⚙"
+	iconHelp     = "?"
+	iconQuit     = "✕"
+	iconDone     = "✓"
+	iconFailed   = "✗"
+)
+
 const (
 	rowFormat = iota
 	rowEncoder
@@ -54,6 +68,9 @@ const (
 	defScale
 	defAudio
 	defTwoPass
+	defPreset
+	defTheme
+	defIcons
 
 	defRowCount
 )
@@ -72,6 +89,7 @@ type appState int
 const (
 	stateHome appState = iota
 	stateDefaults
+	statePresets
 	stateHelp
 	stateSettings
 	stateCut
@@ -112,26 +130,6 @@ type encodeDoneMsg struct {
 	result EncodeResult
 }
 
-// Palette: Tokyo Night, a dark colorscheme.
-var (
-	colBase   = lipgloss.Color("#1a1b26") // screen background
-	colMantle = lipgloss.Color("#16161e") // top header and hint bar
-	colRowBg  = lipgloss.Color("#292e42") // focused row and value blocks
-	colBorder = lipgloss.Color("#3b4261") // float borders
-	colSubtle = lipgloss.Color("#414868") // brackets
-	colMuted  = lipgloss.Color("#565f89") // comments and secondary text
-	colDim    = lipgloss.Color("#a9b1d6") // hint labels and wordmark
-	colText   = lipgloss.Color("#c0caf5") // normal text
-	colBright = lipgloss.Color("#e6ebff") // bold highlights
-	colCyan   = lipgloss.Color("#7dcfff")
-	colBlue   = lipgloss.Color("#7aa2f7")
-	colPurple = lipgloss.Color("#bb9af7")
-	colGreen  = lipgloss.Color("#9ece6a")
-	colYellow = lipgloss.Color("#e0af68")
-	colOrange = lipgloss.Color("#ff9e64")
-	colRed    = lipgloss.Color("#f7768e")
-)
-
 var settingLabels = [rowCount]string{
 	"Format",
 	"Encoder",
@@ -149,6 +147,9 @@ var defaultLabels = [defRowCount]string{
 	"Scale",
 	"Audio Bitrate",
 	"2-Pass",
+	"Preset",
+	"Theme",
+	"Icons",
 }
 
 var cutLabels = [cutRowGo]string{
@@ -177,11 +178,34 @@ type model struct {
 	pickForCut bool
 	// startDir is where the picker opens from the home menu.
 	startDir string
+	// icons picks the home menu and header icons: iconModeFont draws the
+	// T-encode Icons glyphs, iconModePlain draws the plain symbols. It is an
+	// app preference, not a video default, and is saved between runs.
+	icons string
+	// theme is the index into themes; pal returns its palette. It is an app
+	// preference, not a video default, and is saved between runs.
+	theme int
+	// settingsPath is the settings file that keeps the theme and icon mode
+	// between runs. An empty path turns saving off.
+	settingsPath string
+	// settingsNote is set when the settings file cannot be read or written.
+	// The Appearance note shows it until a later load or save works.
+	settingsNote string
 	// defaults are used when a video is opened; defaultsFocus is the selected
 	// row on the Settings page.
 	defaults      encodeDefaults
 	defaultsFocus int
 	homeCursor    int
+	// presets are the named sets of video defaults; activePreset names the
+	// preset in use, or "" when the settings are custom.
+	presets      []videoPreset
+	activePreset string
+	// Presets page state (statePresets).
+	presetCursor  int
+	presetScroll  int
+	presetEditing bool
+	presetMsg     string
+	presetInput   textinput.Model
 
 	width, height int
 	state         appState
@@ -271,6 +295,12 @@ func newModel(media MediaInfo, catalog EncoderCatalog) *model {
 	cutOutput.CharLimit = 512
 	cutOutput.ShowSuggestions = false
 
+	presetName := textinput.New()
+	presetName.Prompt = ""
+	presetName.Placeholder = "preset name"
+	presetName.CharLimit = 20
+	presetName.ShowSuggestions = false
+
 	m := &model{
 		catalog:        catalog,
 		width:          80,
@@ -280,23 +310,21 @@ func newModel(media MediaInfo, catalog EncoderCatalog) *model {
 		cutStartInput:  cutStart,
 		cutEndInput:    cutEnd,
 		cutOutputInput: cutOutput,
+		presetInput:    presetName,
 		autoOutput:     true,
+		icons:          defaultIconMode(),
 		defaults: encodeDefaults{
 			format:       "mp4",
 			scale:        "original",
 			audioBitrate: "128k",
 		},
 	}
+	m.setTheme(defaultTheme)
 	m.defaults.encoder = m.preferredEncoder(m.defaults.format)
 
-	m.progress = progress.New(
-		progress.WithColors(colCyan, colBlue, colPurple),
-		progress.WithScaled(true),
-	)
+	m.progress = progress.New()
 	m.progress.Full = '█'
 	m.progress.Empty = '░'
-	m.progress.EmptyColor = colBorder
-	m.progress.PercentageStyle = lipgloss.NewStyle().Foreground(colBright).Background(colBase).Bold(true)
 
 	m.adoptMedia(media)
 	return m
@@ -433,28 +461,24 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.state == stateCut && m.cutEditing {
 			return m, m.updateCutInput(msg)
 		}
+		if m.state == statePresets && m.presetEditing {
+			var cmd tea.Cmd
+			m.presetInput, cmd = m.presetInput.Update(msg)
+			return m, cmd
+		}
 		return m, nil
 	}
 }
 
 func (m *model) View() tea.View {
-	title := "T-encode · " + m.media.FileName
-	switch {
-	case m.picker != nil:
-		title = "T-encode · open video"
-	case m.state == stateHome:
-		title = "T-encode"
-	case m.state == stateCut:
-		title = "T-encode · cut"
-	case m.state == stateDefaults:
-		title = "T-encode · settings"
-	case m.state == stateHelp:
-		title = "T-encode · help"
+	title := m.screen().title
+	if title == "" {
+		title = "T-encode · " + m.media.FileName
 	}
 	v := tea.NewView(m.renderScreen())
 	v.AltScreen = true
 	v.WindowTitle = title
-	v.BackgroundColor = colBase
+	v.BackgroundColor = m.pal().base
 	return v
 }
 
@@ -534,6 +558,13 @@ func (m *model) resizeComponents() {
 	m.cutOutputInput.SetWidth(ow)
 	m.cutOutputInput.CursorEnd()
 
+	pnw := m.valueWidth() - 2
+	if pnw < 4 {
+		pnw = 4
+	}
+	m.presetInput.SetWidth(pnw)
+	m.presetInput.CursorEnd()
+
 	m.progress.SetWidth(m.progressWidth())
 
 	if m.picker != nil {
@@ -546,22 +577,22 @@ func (m *model) resizeComponents() {
 }
 
 // inputStyleState returns the text styles for an input on background bg.
-func inputStyleState(bg, text color.Color) textinput.StyleState {
-	place := lipgloss.NewStyle().Foreground(colMuted).Background(bg)
+func (m *model) inputStyleState(bg, text color.Color) textinput.StyleState {
+	place := lipgloss.NewStyle().Foreground(m.pal().muted).Background(bg)
 	return textinput.StyleState{
 		Placeholder: place,
 		Suggestion:  place,
-		Prompt:      lipgloss.NewStyle().Foreground(colCyan).Background(bg),
+		Prompt:      lipgloss.NewStyle().Foreground(m.pal().cyan).Background(bg),
 		Text:        lipgloss.NewStyle().Foreground(text).Background(bg),
 	}
 }
 
 func (m *model) configureInput(ti *textinput.Model) {
 	ti.SetStyles(textinput.Styles{
-		Focused: inputStyleState(colRowBg, colBright),
-		Blurred: inputStyleState(colBase, colText),
+		Focused: m.inputStyleState(m.pal().rowBg, m.pal().bright),
+		Blurred: m.inputStyleState(m.pal().base, m.pal().text),
 		Cursor: textinput.CursorStyle{
-			Color: colCyan,
+			Color: m.accent(),
 			Shape: tea.CursorBlock,
 			Blink: true,
 		},
@@ -738,7 +769,7 @@ func splitWordToWidth(word string, width int) []string {
 // centeredNote renders a prefixed, word-wrapped message centered in width.
 // It is used for the plan summary, warnings, and status messages under the
 // floating panels.
-func centeredNote(prefix string, prefixColor color.Color, text string, textColor color.Color, width int) []string {
+func (m *model) centeredNote(prefix string, prefixColor color.Color, text string, textColor color.Color, width int) []string {
 	prefixW := ansi.StringWidth(prefix)
 	contentW := width - prefixW
 	if contentW < 8 {
@@ -749,11 +780,11 @@ func centeredNote(prefix string, prefixColor color.Color, text string, textColor
 	for i, part := range parts {
 		var line string
 		if i == 0 {
-			line = st(prefix, prefixColor, colBase, true) + st(part, textColor, colBase, false)
+			line = st(prefix, prefixColor, m.pal().base, true) + st(part, textColor, m.pal().base, false)
 		} else {
-			line = st(strings.Repeat(" ", prefixW)+part, textColor, colBase, false)
+			line = st(strings.Repeat(" ", prefixW)+part, textColor, m.pal().base, false)
 		}
-		lines = append(lines, centerANSI(line, width, colBase))
+		lines = append(lines, centerANSI(line, width, m.pal().base))
 	}
 	return lines
 }
@@ -1523,6 +1554,11 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		return m.handleDefaultsKey(msg)
+	case statePresets:
+		if isCtrlC(msg) {
+			return m, tea.Quit
+		}
+		return m.handlePresetsKey(msg)
 	case stateHelp:
 		if isCtrlC(msg) {
 			return m, tea.Quit
@@ -1590,6 +1626,7 @@ func (m *model) goHome() {
 	m.cutStartInput.Blur()
 	m.cutEndInput.Blur()
 	m.cutOutputInput.Blur()
+	m.resetPresetPage()
 }
 
 func (m *model) handleHomeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -1628,7 +1665,7 @@ func (m *model) activateHomeItem() tea.Cmd {
 // openPicker shows the video picker at the remembered start folder.
 func (m *model) openPicker() {
 	m.pickForCut = false
-	m.picker = newPickerState(m.startDir)
+	m.picker = m.newPickerState(m.startDir)
 	m.status = statusMsg{}
 	m.resizeComponents()
 }
@@ -1649,6 +1686,10 @@ func (m *model) handleDefaultsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.cycleDefaults(-1)
 	case msg.Code == tea.KeyRight:
 		m.cycleDefaults(1)
+	case isEnter(msg):
+		if m.defaultsFocus == defPreset {
+			m.openPresets()
+		}
 	case msg.Code == tea.KeyEscape:
 		m.goHome()
 	case isPlainLetter(msg, "q"):
@@ -1928,15 +1969,6 @@ var logoGlyphs = map[rune][5]string{
 	'd': {"████ ", "█   █", "█   █", "█   █", "████ "},
 }
 
-// logoColors is a vertical blue-to-purple gradient for the wordmark.
-var logoColors = [logoRows]color.Color{
-	colBlue,
-	lipgloss.Color("#8aa3f6"),
-	lipgloss.Color("#9da1f6"),
-	lipgloss.Color("#ada0f6"),
-	colPurple,
-}
-
 func buildLogo() [logoRows]string {
 	var rows [logoRows]string
 	for r := 0; r < logoRows; r++ {
@@ -1977,6 +2009,8 @@ func (m *model) renderScreen() string {
 			content = m.renderHomeView()
 		case stateDefaults:
 			content = m.renderDefaultsView()
+		case statePresets:
+			content = m.renderPresetsView()
 		case stateHelp:
 			content = m.renderHelpView()
 		case stateSettings:
@@ -2006,9 +2040,9 @@ func (m *model) renderScreen() string {
 func (m *model) tooSmallContent() []string {
 	bw := m.blockWidth()
 	return []string{
-		centerANSI(st("Terminal too small", colYellow, colBase, true), bw, colBase),
-		fitANSI("", bw, colBase),
-		centerANSI(st(fmt.Sprintf("Resize to at least %d × %d", minTermWidth, minTermHeight), colMuted, colBase, false), bw, colBase),
+		centerANSI(st("Terminal too small", m.pal().yellow, m.pal().base, true), bw, m.pal().base),
+		fitANSI("", bw, m.pal().base),
+		centerANSI(st(fmt.Sprintf("Resize to at least %d × %d", minTermWidth, minTermHeight), m.pal().muted, m.pal().base, false), bw, m.pal().base),
 	}
 }
 
@@ -2034,13 +2068,13 @@ func (m *model) renderEditorBody(content []string, w, bodyRows int) string {
 	if len(content) < bodyRows {
 		top = (bodyRows - len(content)) / 2
 	}
-	prefix := bgSpaces(left, colBase)
+	prefix := bgSpaces(left, m.pal().base)
 
 	var b strings.Builder
 	for i := 0; i < bodyRows; i++ {
 		idx := i - top
 		if idx < 0 || idx >= len(content) {
-			b.WriteString(bgSpaces(w, colBase))
+			b.WriteString(bgSpaces(w, m.pal().base))
 			b.WriteByte('\n')
 			continue
 		}
@@ -2051,9 +2085,9 @@ func (m *model) renderEditorBody(content []string, w, bodyRows int) string {
 		b.WriteString(prefix)
 		b.WriteString(line)
 		if gap := bw - ansi.StringWidth(line); gap > 0 {
-			b.WriteString(bgSpaces(gap, colBase))
+			b.WriteString(bgSpaces(gap, m.pal().base))
 		}
-		b.WriteString(bgSpaces(right, colBase))
+		b.WriteString(bgSpaces(right, m.pal().base))
 		b.WriteByte('\n')
 	}
 	return strings.TrimSuffix(b.String(), "\n")
@@ -2075,11 +2109,12 @@ func (m *model) useLogo(fixedRows, bodyRows int) bool {
 }
 
 // logoLines returns the centered gradient wordmark rows.
-func logoLines(bw int) []string {
+func (m *model) logoLines(bw int) []string {
 	logo := buildLogo()
+	colors := m.pal().logoRowColors()
 	lines := make([]string, 0, logoRows)
 	for i, row := range logo {
-		lines = append(lines, centerANSI(st(row, logoColors[i], colBase, true), bw, colBase))
+		lines = append(lines, centerANSI(st(row, colors[i], m.pal().base, true), bw, m.pal().base))
 	}
 	return lines
 }
@@ -2089,14 +2124,14 @@ func (m *model) pageHeader(withLogo bool, title, subtitle string) []string {
 	bw := m.blockWidth()
 	lines := make([]string, 0, logoHeight+2)
 	if withLogo {
-		lines = append(lines, logoLines(bw)...)
-		lines = append(lines, fitANSI("", bw, colBase))
+		lines = append(lines, m.logoLines(bw)...)
+		lines = append(lines, fitANSI("", bw, m.pal().base))
 	}
 	if title != "" {
-		lines = append(lines, centerANSI(st(ellipsizeMiddle(title, bw), colBright, colBase, true), bw, colBase))
+		lines = append(lines, centerANSI(st(ellipsizeMiddle(title, bw), m.pal().bright, m.pal().base, true), bw, m.pal().base))
 	}
 	if subtitle != "" {
-		lines = append(lines, centerANSI(st(ellipsizeMiddle(subtitle, bw), colMuted, colBase, false), bw, colBase))
+		lines = append(lines, centerANSI(st(ellipsizeMiddle(subtitle, bw), m.pal().muted, m.pal().base, false), bw, m.pal().base))
 	}
 	return lines
 }
@@ -2129,14 +2164,21 @@ func (m *model) dashboardHeader(withLogo bool) []string {
 // renderHeader draws the top bar: the T-encode wordmark and current section on
 // the left, the position and state badge on the right.
 func (m *model) renderHeader(width int) string {
-	bg := colMantle
+	bg := m.pal().mantle
+	meta := m.screen()
 	badge, badgeColor := m.stateBadge()
 	_, right := m.footerSpec()
 
-	left := st(" T-encode ", colBlue, bg, true) + st("· "+m.sectionName()+" ", colText, bg, false)
+	// The brand keeps its blue; the section icon and name carry the accent
+	// color of the current screen.
+	left := st(" T-encode ", m.pal().blue, bg, true) + st("· ", m.pal().muted, bg, false)
+	if icon := m.iconText(meta.style); icon != "" {
+		left += st(icon, m.pal().accent(meta.style.accent), bg, !m.useIconFont()) + bgSpaces(1, bg)
+	}
+	left += st(meta.section+" ", m.pal().accent(meta.style.accent), bg, false)
 	r := ""
 	if right != "" {
-		r += st(right, colMuted, bg, false)
+		r += st(right, m.pal().muted, bg, false)
 	}
 	r += st("● "+badge, badgeColor, bg, true) + bgSpaces(2, bg)
 	return fitANSI(joinSides(left, r, width, bg), width, bg)
@@ -2148,10 +2190,10 @@ func (m *model) renderHintBar(width int) string {
 		return ""
 	}
 	hints, _ := m.footerSpec()
-	bg := colMantle
-	keyStyle := lipgloss.NewStyle().Background(bg).Foreground(colBlue).Bold(true)
-	bracketStyle := lipgloss.NewStyle().Background(bg).Foreground(colSubtle)
-	labelStyle := lipgloss.NewStyle().Background(bg).Foreground(colDim)
+	bg := m.pal().mantle
+	keyStyle := lipgloss.NewStyle().Background(bg).Foreground(m.accent()).Bold(true)
+	bracketStyle := lipgloss.NewStyle().Background(bg).Foreground(m.pal().subtle)
+	labelStyle := lipgloss.NewStyle().Background(bg).Foreground(m.pal().dim)
 
 	var b strings.Builder
 	b.WriteString(bgSpaces(1, bg))
@@ -2189,74 +2231,148 @@ func (m *model) renderHintBar(width int) string {
 	return out
 }
 
+// iconStyle pairs an icon with its accent slot. icon is the plain symbol
+// shown in Plain symbols mode; glyph is the T-encode Icons character shown in
+// Icon font mode. The home menu and the screen metadata share these values,
+// so a screen's icon and color stay the same everywhere. The slot, not a
+// fixed color, lets the accent follow the active theme.
+type iconStyle struct {
+	icon   string
+	glyph  string
+	accent accentKey
+}
+
+var (
+	styleHome     = iconStyle{accent: accentBlue}
+	styleEncode   = iconStyle{icon: iconEncode, glyph: iconFontEncode, accent: accentBlue}
+	styleCut      = iconStyle{icon: iconCut, glyph: iconFontCut, accent: accentYellow}
+	styleSettings = iconStyle{icon: iconSettings, glyph: iconFontSettings, accent: accentPurple}
+	styleHelp     = iconStyle{icon: iconHelp, glyph: iconFontHelp, accent: accentCyan}
+	styleQuit     = iconStyle{icon: iconQuit, glyph: iconFontQuit, accent: accentRed}
+	styleDone     = iconStyle{icon: iconDone, accent: accentGreen}
+	styleFailed   = iconStyle{icon: iconFailed, accent: accentRed}
+)
+
+// screenMeta is what the top bar, the accent, and the window title need to
+// know about the current screen. An empty title keeps the default
+// "T-encode · <file name>" window title.
+type screenMeta struct {
+	section string
+	style   iconStyle
+	title   string
+}
+
+// screen returns the metadata of the current screen. The overwrite question
+// is a warning overlay, so it uses the yellow accent on any screen.
+func (m *model) screen() screenMeta {
+	meta := m.screenFor()
+	if m.confirmOverwrite {
+		meta.style.accent = accentYellow
+	}
+	return meta
+}
+
+// screenFor maps the current state, job and picker mode to the screen
+// metadata: blue for home and encode, yellow for cut, purple for the
+// Settings page, cyan for help, green for complete and red for failed.
+func (m *model) screenFor() screenMeta {
+	if m.picker != nil {
+		if m.pickForCut {
+			return screenMeta{"open video", styleCut, "T-encode · open video"}
+		}
+		return screenMeta{"open video", styleEncode, "T-encode · open video"}
+	}
+	switch m.state {
+	case stateHome:
+		return screenMeta{"home", styleHome, "T-encode"}
+	case stateDefaults:
+		return screenMeta{"settings", styleSettings, "T-encode · settings"}
+	case statePresets:
+		return screenMeta{"presets", styleSettings, "T-encode · presets"}
+	case stateHelp:
+		return screenMeta{"help", styleHelp, "T-encode · help"}
+	case stateCut:
+		return screenMeta{"cut", styleCut, "T-encode · cut"}
+	case stateEncoding, stateCanceling:
+		if m.job == jobCut {
+			return screenMeta{"cutting", styleCut, ""}
+		}
+		return screenMeta{"encoding", styleEncode, ""}
+	case stateComplete:
+		return screenMeta{"complete", styleDone, ""}
+	case stateFailed:
+		return screenMeta{"failed", styleFailed, ""}
+	default: // stateSettings: the encode screen
+		return screenMeta{"encode", styleEncode, ""}
+	}
+}
+
+// accent returns the one accent color of the current screen.
+func (m *model) accent() color.Color {
+	return m.pal().accent(m.screen().style.accent)
+}
+
+// useIconFont reports whether the Icons setting draws the icon-font glyphs.
+func (m *model) useIconFont() bool {
+	return m.icons == iconModeFont
+}
+
+// iconText returns the icon a style draws: the icon-font glyph in Icon font
+// mode when the style has one, the plain symbol otherwise.
+func (m *model) iconText(s iconStyle) string {
+	if m.useIconFont() && s.glyph != "" {
+		return s.glyph
+	}
+	return s.icon
+}
+
 func (m *model) stateBadge() (string, color.Color) {
+	acc := m.accent()
 	if m.picker != nil {
 		switch {
 		case m.picker.probing:
-			return "OPENING", colYellow
+			return "OPENING", acc
 		case m.picker.editing:
-			return "EDITING", colGreen
+			return "EDITING", acc
 		default:
-			return "READY", colCyan
+			return "READY", acc
 		}
 	}
 	switch m.state {
 	case stateSettings:
 		if m.confirmOverwrite {
-			return "CONFIRM", colYellow
+			return "CONFIRM", m.pal().yellow
 		}
 		if m.editing {
-			return "EDITING", colGreen
+			return "EDITING", acc
 		}
-		return "READY", colCyan
+		return "READY", acc
 	case stateCut:
 		if m.confirmOverwrite {
-			return "CONFIRM", colYellow
+			return "CONFIRM", m.pal().yellow
 		}
 		if m.cutEditing {
-			return "EDITING", colGreen
+			return "EDITING", acc
 		}
-		return "READY", colCyan
+		return "READY", acc
+	case statePresets:
+		if m.presetEditing {
+			return "EDITING", acc
+		}
+		return "READY", acc
 	case stateEncoding:
 		if m.job == jobCut {
-			return "CUTTING", colYellow
+			return "CUTTING", acc
 		}
-		return "ENCODING", colYellow
+		return "ENCODING", acc
 	case stateCanceling:
-		return "CANCELING", colOrange
+		return "CANCELING", m.pal().orange
 	case stateComplete:
-		return "COMPLETE", colGreen
+		return "COMPLETE", m.pal().green
 	case stateFailed:
-		return "FAILED", colRed
+		return "FAILED", m.pal().red
 	default:
-		return "READY", colCyan
-	}
-}
-
-func (m *model) sectionName() string {
-	if m.picker != nil {
-		return "open video"
-	}
-	switch m.state {
-	case stateHome:
-		return "home"
-	case stateDefaults:
-		return "settings"
-	case stateHelp:
-		return "help"
-	case stateCut:
-		return "cut"
-	case stateEncoding, stateCanceling:
-		if m.job == jobCut {
-			return "cutting"
-		}
-		return "encoding"
-	case stateComplete:
-		return "complete"
-	case stateFailed:
-		return "failed"
-	default:
-		return "settings"
+		return "READY", acc
 	}
 }
 
@@ -2286,7 +2402,24 @@ func (m *model) footerSpec() (hints []footerHint, right string) {
 	case stateHome:
 		return []footerHint{{"↑/↓", "move"}, {"enter", "open"}, {"q", "quit"}}, ""
 	case stateDefaults:
-		return []footerHint{{"↑/↓", "move"}, {"←/→", "change"}, {"esc", "back"}, {"q", "quit"}}, fmt.Sprintf(" %d/%d ", m.defaultsFocus+1, defRowCount)
+		dpos := fmt.Sprintf(" %d/%d ", m.defaultsFocus+1, defRowCount)
+		if m.defaultsFocus == defPreset {
+			return []footerHint{{"↑/↓", "move"}, {"←/→", "change"}, {"enter", "presets"}, {"esc", "back"}, {"q", "quit"}}, dpos
+		}
+		return []footerHint{{"↑/↓", "move"}, {"←/→", "change"}, {"esc", "back"}, {"q", "quit"}}, dpos
+	case statePresets:
+		rows := m.presetRows()
+		cur := m.presetCursor
+		if cur < 0 {
+			cur = 0
+		}
+		if cur >= len(rows) {
+			cur = len(rows) - 1
+		}
+		if m.presetEditing {
+			return []footerHint{{"enter", "save"}, {"esc", "cancel"}, {"←/→", "cursor"}, {"ctrl+c", "quit"}}, " name "
+		}
+		return []footerHint{{"↑/↓", "move"}, {"enter", "select"}, {"esc", "back"}, {"q", "quit"}}, fmt.Sprintf(" %d/%d ", cur+1, len(rows))
 	case stateHelp:
 		return []footerHint{{"esc", "back"}, {"q", "quit"}}, ""
 	case stateSettings:
@@ -2336,8 +2469,8 @@ func (m *model) renderPanel(title string, titleColor, borderColor color.Color, r
 	bw := m.blockWidth()
 	iw := m.innerWidth()
 
-	border := lipgloss.NewStyle().Foreground(borderColor).Background(colBase)
-	titleStyle := lipgloss.NewStyle().Foreground(titleColor).Background(colBase).Bold(true)
+	border := lipgloss.NewStyle().Foreground(borderColor).Background(m.pal().base)
+	titleStyle := lipgloss.NewStyle().Foreground(titleColor).Background(m.pal().base).Bold(true)
 	titleW := ansi.StringWidth(title)
 	fill := bw - titleW - 5
 	if fill < 0 {
@@ -2349,9 +2482,9 @@ func (m *model) renderPanel(title string, titleColor, borderColor color.Color, r
 	out := make([]string, 0, len(rows)+2)
 	out = append(out, top)
 	for i, row := range rows {
-		bg := color.Color(colBase)
+		bg := color.Color(m.pal().base)
 		if i == activeLine {
-			bg = colRowBg
+			bg = m.pal().rowBg
 		}
 		if ansi.StringWidth(row) != iw {
 			row = fitANSI(row, iw, bg)
@@ -2371,27 +2504,31 @@ func maxInt(a, b int) int {
 
 // ---------- rendering: home, defaults and help ----------
 
+// homeItems is the home menu. Each item carries the plain-symbol icon and
+// accent color of the screen it opens, so the menu shows the color coding
+// used across the app.
 var homeItems = []struct {
+	style iconStyle
 	label string
 	desc  string
 }{
-	{"Encode a video", "pick a video file and encode it"},
-	{"Cut a video", "cut out a clip, no re-encode"},
-	{"Settings", "defaults for new videos"},
-	{"Help", "keys and quick guide"},
-	{"Quit", "close T-encode"},
+	{styleEncode, "Encode a video", "pick a video file and encode it"},
+	{styleCut, "Cut a video", "cut out a clip, no re-encode"},
+	{styleSettings, "Settings", "themes, icons and video defaults"},
+	{styleHelp, "Help", "keys and quick guide"},
+	{styleQuit, "Quit", "close T-encode"},
 }
 
 func (m *model) homeHeader(withLogo bool) []string {
 	bw := m.blockWidth()
 	var lines []string
 	if withLogo {
-		lines = append(lines, logoLines(bw)...)
-		lines = append(lines, fitANSI("", bw, colBase))
+		lines = append(lines, m.logoLines(bw)...)
+		lines = append(lines, fitANSI("", bw, m.pal().base))
 	} else {
-		lines = append(lines, centerANSI(st("T-encode", colBright, colBase, true), bw, colBase))
+		lines = append(lines, centerANSI(st("T-encode", m.pal().bright, m.pal().base, true), bw, m.pal().base))
 	}
-	lines = append(lines, centerANSI(st("terminal video encoder", colMuted, colBase, false), bw, colBase))
+	lines = append(lines, centerANSI(st("terminal video encoder", m.pal().muted, m.pal().base, false), bw, m.pal().base))
 	return lines
 }
 
@@ -2400,21 +2537,23 @@ func (m *model) homePanel() []string {
 	rows := make([]string, 0, len(homeItems))
 	for i, item := range homeItems {
 		active := i == m.homeCursor
-		bg := color.Color(colBase)
+		bg := color.Color(m.pal().base)
 		if active {
-			bg = colRowBg
+			bg = m.pal().rowBg
 		}
-		fg := color.Color(colText)
+		fg := color.Color(m.pal().text)
 		if active {
-			fg = colBright
+			fg = m.pal().bright
 		}
-		row := focusPrefix(active, bg) +
+		row := m.focusPrefix(active, bg) +
+			st(m.iconText(item.style), m.pal().accent(item.style.accent), bg, active && !m.useIconFont()) +
+			bgSpaces(1, bg) +
 			st(fmt.Sprintf("%-18s", item.label), fg, bg, active) +
 			bgSpaces(2, bg) +
-			st(item.desc, colMuted, bg, false)
+			st(item.desc, m.pal().muted, bg, false)
 		rows = append(rows, fitANSI(row, iw, bg))
 	}
-	return m.renderPanel("Menu", colBlue, colBorder, rows, m.homeCursor)
+	return m.renderPanel("Menu", m.accent(), m.pal().border, rows, m.homeCursor)
 }
 
 func (m *model) renderHomeView() []string {
@@ -2424,7 +2563,7 @@ func (m *model) renderHomeView() []string {
 	fixed := 2 + 1 + len(panel) // header without wordmark, blank row, panel
 	withLogo := m.useLogo(fixed, bodyRows)
 	lines := m.homeHeader(withLogo)
-	lines = append(lines, fitANSI("", bw, colBase))
+	lines = append(lines, fitANSI("", bw, m.pal().base))
 	lines = append(lines, panel...)
 	return lines
 }
@@ -2454,79 +2593,210 @@ func (m *model) cycleDefaults(delta int) {
 		d.audioBitrate = m.cycleOption(audioBitrateOptions, d.audioBitrate, delta)
 	case defTwoPass:
 		d.twoPass = !d.twoPass
+	case defPreset:
+		m.cyclePreset(delta)
+		return
+	case defTheme:
+		m.setTheme(m.theme + delta)
+		m.saveSettings(changeTheme)
+		return
+	case defIcons:
+		if m.icons == iconModeFont {
+			m.icons = iconModePlain
+		} else {
+			m.icons = iconModeFont
+		}
+		m.saveSettings(changeIcons)
+		return
+	default:
+		return
 	}
+	// Any change to a video default makes the settings custom and saves them
+	// for the next start.
+	m.activePreset = ""
+	m.saveSettings(changeVideoDefaults)
 }
 
 func (m *model) defaultRow(row int) string {
 	active := m.defaultsFocus == row
-	bg := color.Color(colBase)
+	bg := color.Color(m.pal().base)
 	if active {
-		bg = colRowBg
+		bg = m.pal().rowBg
 	}
-	labelStyle := lipgloss.NewStyle().Background(bg).Foreground(colText)
+	labelStyle := lipgloss.NewStyle().Background(bg).Foreground(m.pal().text)
 	if active {
-		labelStyle = labelStyle.Foreground(colBright).Bold(true)
+		labelStyle = labelStyle.Foreground(m.pal().bright).Bold(true)
 	}
 	label := labelStyle.Render(fmt.Sprintf("%-*s ", settingLabelWidth, defaultLabels[row]))
 	vw := m.valueWidth()
 	value := fitANSI(m.defaultValue(row, vw, active), vw, bg)
-	return focusPrefix(active, bg) + label + value + lipgloss.NewStyle().Background(bg).Render(" ")
+	return m.focusPrefix(active, bg) + label + value + lipgloss.NewStyle().Background(bg).Render(" ")
 }
 
 func (m *model) defaultValue(row, vw int, active bool) string {
 	d := m.defaults
-	bg := color.Color(colBase)
+	bg := color.Color(m.pal().base)
 	if active {
-		bg = colRowBg
+		bg = m.pal().rowBg
 	}
 	switch row {
 	case defFormat:
-		return cycleValue(d.format, colCyan, vw, active, true)
+		return m.cycleValue(d.format, m.accent(), vw, active, true)
 	case defEncoder:
 		for _, opt := range m.catalog.EncodersForFormat(d.format) {
 			if opt.Name == d.encoder {
-				return cycleValue(opt.Label, colBlue, vw, active, false)
+				return m.cycleValue(opt.Label, m.accent(), vw, active, false)
 			}
 		}
-		return st(ansi.Truncate("no encoder for ."+d.format+" in this FFmpeg build", vw, "…"), colRed, bg, false)
+		return st(ansi.Truncate("no encoder for ."+d.format+" in this FFmpeg build", vw, "…"), m.pal().red, bg, false)
 	case defScale:
-		return cycleValue(d.scale, colBright, vw, active, false)
+		return m.cycleValue(d.scale, m.pal().bright, vw, active, false)
 	case defAudio:
-		return cycleValue(d.audioBitrate, colBright, vw, active, false)
+		return m.cycleValue(d.audioBitrate, m.pal().bright, vw, active, false)
 	case defTwoPass:
-		state, fg := "off", color.Color(colMuted)
+		state, fg := "off", color.Color(m.pal().muted)
 		if d.twoPass {
-			state, fg = "on", colGreen
+			state, fg = "on", m.pal().green
 		}
-		return cycleValue(state, fg, vw, active, d.twoPass)
+		return m.cycleValue(state, fg, vw, active, d.twoPass)
+	case defPreset:
+		label, fg, bold := presetCustomLabel, color.Color(m.pal().bright), false
+		if m.activePreset != "" {
+			label, fg, bold = m.activePreset, m.accent(), true
+		}
+		return m.cycleValue(label, fg, vw, active, bold)
+	case defTheme:
+		return m.cycleValue(themes[m.theme].name, m.accent(), vw, active, true)
+	case defIcons:
+		label, fg, bold := "Plain symbols", color.Color(m.pal().bright), false
+		if m.icons == iconModeFont {
+			label, fg, bold = "Icon font", m.accent(), true
+		}
+		return m.cycleValue(label, fg, vw, active, bold)
 	}
 	return ""
 }
 
-func (m *model) defaultsPanel() []string {
-	rows := make([]string, 0, defRowCount)
-	for row := 0; row < defRowCount; row++ {
+// defaultGroup is one labeled group on the Settings page. Its rows are
+// [from, to); notes returns the note lines shown under the group's panel.
+type defaultGroup struct {
+	title string
+	from  int
+	to    int
+	notes func(m *model, bw int) [][]string
+}
+
+// defaultGroups lists the Settings groups in focus order. Rows defFormat to
+// defPreset are the video defaults and the preset picker; defTheme and
+// defIcons are the appearance settings.
+var defaultGroups = []defaultGroup{
+	{"Encoding", defFormat, defTheme, (*model).encodingNotes},
+	{"Appearance", defTheme, defRowCount, (*model).appearanceNotes},
+}
+
+// encodingNotes is the note under the Encoding group.
+func (m *model) encodingNotes(bw int) [][]string {
+	text := "These video defaults are used for the next video you open."
+	if m.activePreset != "" {
+		text = fmt.Sprintf("Preset %q is used for the next video you open.", m.activePreset)
+	}
+	note := m.centeredNote("• ", m.accent(), text, m.pal().muted, bw)
+	return [][]string{note}
+}
+
+// appearanceNotes is the note under the Appearance group. It warns when the
+// settings file cannot be read or written, or when Icon font is picked but
+// the font is not installed. Both problems share one note so the page keeps
+// its height at 64x20.
+func (m *model) appearanceNotes(bw int) [][]string {
+	fontMissing := m.useIconFont() && !iconFontAvailable()
+	if m.settingsNote != "" {
+		text := m.settingsNote
+		if fontMissing {
+			text += " " + settingsFontNote
+		}
+		warn := m.centeredNote("! ", m.pal().yellow, text, m.pal().text, bw)
+		return [][]string{warn}
+	}
+	if fontMissing {
+		warn := m.centeredNote("! ", m.pal().yellow, "Icon font is not installed. Install T-encode Icons, or pick Plain symbols.", m.pal().text, bw)
+		return [][]string{warn}
+	}
+	note := m.centeredNote("• ", m.accent(), "Icon font uses the T-encode Icons font. Plain symbols work in any terminal.", m.pal().muted, bw)
+	return [][]string{note}
+}
+
+// defaultsPanel renders one Settings group. The focused group keeps the accent
+// color on its title; the other group titles stay muted.
+func (m *model) defaultsPanel(g defaultGroup) []string {
+	active := -1
+	if m.defaultsFocus >= g.from && m.defaultsFocus < g.to {
+		active = m.defaultsFocus - g.from
+	}
+	rows := make([]string, 0, g.to-g.from)
+	for row := g.from; row < g.to; row++ {
 		rows = append(rows, m.defaultRow(row))
 	}
-	return m.renderPanel("Defaults", colBlue, colBorder, rows, m.defaultsFocus)
+	titleColor := color.Color(m.pal().muted)
+	if active >= 0 {
+		titleColor = m.accent()
+	}
+	return m.renderPanel(g.title, titleColor, m.pal().border, rows, active)
 }
 
 func (m *model) renderDefaultsView() []string {
 	bw := m.blockWidth()
 	bodyRows := m.editorBodyRows()
-	panel := m.defaultsPanel()
-	note := centeredNote("• ", colCyan, "These defaults are used for the next video you open.", colMuted, bw)
-	fixed := 2 + 1 + len(panel)
-	withLogo := m.useLogo(fixed+len(note), bodyRows)
-	notesBudget := bodyRows - fixed
-	if withLogo {
-		notesBudget -= logoHeight
+	panels := make([][]string, len(defaultGroups))
+	noteLines := 0
+	fixed := 2 + 1 // compact header and blank row
+	for i, g := range defaultGroups {
+		panels[i] = m.defaultsPanel(g)
+		if i > 0 {
+			fixed++ // blank row between groups
+		}
+		fixed += len(panels[i])
+		for _, note := range g.notes(m, bw) {
+			noteLines += len(note)
+		}
 	}
-	notes := fitNoteGroups(notesBudget, bw, note)
-	lines := m.pageHeader(withLogo, "Settings", "defaults for new videos")
-	lines = append(lines, fitANSI("", bw, colBase))
-	lines = append(lines, panel...)
-	lines = append(lines, notes...)
+	withLogo := m.useLogo(fixed+noteLines, bodyRows)
+	budget := bodyRows - fixed
+	if withLogo {
+		budget -= logoHeight
+	}
+	// When the notes do not all fit, the Appearance note has priority: it
+	// carries warnings that must stay readable at 64x20. The Encoding note
+	// only gets the rows left over, so it never cuts a warning short.
+	appNote := defaultGroups[len(defaultGroups)-1].notes(m, bw)
+	appLines := 0
+	for _, note := range appNote {
+		appLines += len(note)
+	}
+	encBudget := budget
+	if budget < noteLines {
+		encBudget = budget - appLines
+		if encBudget < 0 {
+			encBudget = 0
+		}
+	}
+	lines := m.pageHeader(withLogo, "Settings", "video defaults, themes and icons")
+	lines = append(lines, fitANSI("", bw, m.pal().base))
+	for i, g := range defaultGroups {
+		if i > 0 {
+			lines = append(lines, fitANSI("", bw, m.pal().base))
+		}
+		lines = append(lines, panels[i]...)
+		groupBudget := budget
+		if i == 0 {
+			groupBudget = encBudget
+		}
+		if groupBudget > 0 {
+			notes := fitNoteGroups(groupBudget, bw, g.notes(m, bw)...)
+			lines = append(lines, notes...)
+			budget -= len(notes)
+		}
+	}
 	return lines
 }
 
@@ -2534,7 +2804,7 @@ var helpTopics = []struct{ label, text string }{
 	{"Encode", "Home → Encode a video, or: T-encode FILE"},
 	{"Cut", "Home → Cut a video: trim a clip, no re-encode"},
 	{"Home", "↑/↓ move · Enter open · q quit"},
-	{"Settings", "Home → Settings: defaults for new videos"},
+	{"Settings", "Encoding, Preset, Theme, Icons"},
 	{"Select", "↑/↓ move · ← parent · Enter or → open"},
 	{"Path", "/ opens a path field in the picker"},
 	{"Options", "↑/↓ move · ←/→ change · Enter edit/start"},
@@ -2550,11 +2820,11 @@ func (m *model) helpPanel() []string {
 	iw := m.innerWidth()
 	rows := make([]string, 0, len(helpTopics))
 	for _, topic := range helpTopics {
-		row := st("  "+fmt.Sprintf("%-9s ", topic.label), colCyan, colBase, false) +
-			st(topic.text, colText, colBase, false)
-		rows = append(rows, fitANSI(row, iw, colBase))
+		row := st("  "+fmt.Sprintf("%-9s ", topic.label), m.pal().cyan, m.pal().base, false) +
+			st(topic.text, m.pal().text, m.pal().base, false)
+		rows = append(rows, fitANSI(row, iw, m.pal().base))
 	}
-	return m.renderPanel("Help", colBlue, colBorder, rows, -1)
+	return m.renderPanel("Help", m.accent(), m.pal().border, rows, -1)
 }
 
 func (m *model) renderHelpView() []string {
@@ -2564,7 +2834,7 @@ func (m *model) renderHelpView() []string {
 	fixed := 2 + 1 + len(panel)
 	withLogo := m.useLogo(fixed, bodyRows)
 	lines := m.pageHeader(withLogo, "Help", "keys and quick guide")
-	lines = append(lines, fitANSI("", bw, colBase))
+	lines = append(lines, fitANSI("", bw, m.pal().base))
 	lines = append(lines, panel...)
 	return lines
 }
@@ -2591,7 +2861,7 @@ func (m *model) renderFormView(panel []string, groups [][]string) []string {
 	notes := fitNoteGroups(notesBudget, bw, groups...)
 
 	lines := m.dashboardHeader(withLogo)
-	lines = append(lines, fitANSI("", bw, colBase))
+	lines = append(lines, fitANSI("", bw, m.pal().base))
 	lines = append(lines, panel...)
 	lines = append(lines, notes...)
 	return lines
@@ -2616,42 +2886,42 @@ func (m *model) cutPanel() []string {
 		}
 		rows = append(rows, m.cutRow(row))
 	}
-	return m.renderPanel("Cut", colBlue, colBorder, rows, m.cutFocus)
+	return m.renderPanel("Cut", m.accent(), m.pal().border, rows, m.cutFocus)
 }
 
 func (m *model) startCutRow() string {
 	active := m.cutFocus == cutRowGo
-	bg := color.Color(colBase)
+	bg := color.Color(m.pal().base)
 	if active {
-		bg = colRowBg
+		bg = m.pal().rowBg
 	}
-	line := focusPrefix(active, bg) + st("▸ Start Cut", colGreen, bg, true)
+	line := m.focusPrefix(active, bg) + st("▸ Start Cut", m.accent(), bg, true)
 	if active {
-		line += st("   press enter to cut", colMuted, bg, false)
+		line += st("   press enter to cut", m.pal().muted, bg, false)
 	}
 	return fitANSI(line, m.innerWidth(), bg)
 }
 
 func (m *model) cutRow(row int) string {
 	active := m.cutFocus == row
-	bg := color.Color(colBase)
+	bg := color.Color(m.pal().base)
 	if active {
-		bg = colRowBg
+		bg = m.pal().rowBg
 	}
-	labelStyle := lipgloss.NewStyle().Background(bg).Foreground(colText)
+	labelStyle := lipgloss.NewStyle().Background(bg).Foreground(m.pal().text)
 	if active {
-		labelStyle = labelStyle.Foreground(colBright).Bold(true)
+		labelStyle = labelStyle.Foreground(m.pal().bright).Bold(true)
 	}
 	label := labelStyle.Render(fmt.Sprintf("%-*s ", settingLabelWidth, cutLabels[row]))
 	vw := m.valueWidth()
 	value := fitANSI(m.cutValue(row, vw, active), vw, bg)
-	return focusPrefix(active, bg) + label + value + lipgloss.NewStyle().Background(bg).Render(" ")
+	return m.focusPrefix(active, bg) + label + value + lipgloss.NewStyle().Background(bg).Render(" ")
 }
 
 func (m *model) cutValue(row, vw int, active bool) string {
-	bg := color.Color(colBase)
+	bg := color.Color(m.pal().base)
 	if active {
-		bg = colRowBg
+		bg = m.pal().rowBg
 	}
 	if row == cutRowOutput {
 		if m.cutEditing && m.cutEditRow == cutRowOutput {
@@ -2659,15 +2929,15 @@ func (m *model) cutValue(row, vw int, active bool) string {
 		}
 		txt := ellipsizeMiddle(m.cutOutputInput.Value(), vw)
 		if active {
-			return st(txt, colBright, bg, true)
+			return st(txt, m.pal().bright, bg, true)
 		}
-		return st(txt, colText, bg, false)
+		return st(txt, m.pal().text, bg, false)
 	}
 
-	bracketFg := color.Color(colMuted)
+	bracketFg := color.Color(m.pal().muted)
 	bracketBold := false
 	if active {
-		bracketFg = colBlue
+		bracketFg = m.accent()
 		bracketBold = true
 	}
 	ti := &m.cutStartInput
@@ -2680,9 +2950,9 @@ func (m *model) cutValue(row, vw int, active bool) string {
 		return st("[ ", bracketFg, bg, bracketBold) + ti.View() + st(" ]", bracketFg, bg, bracketBold)
 	}
 	val := strings.TrimSpace(ti.Value())
-	inner, fg, bold := val, color.Color(colBright), true
+	inner, fg, bold := val, color.Color(m.pal().bright), true
 	if inner == "" {
-		inner, fg, bold = placeholder, colMuted, false
+		inner, fg, bold = placeholder, m.pal().muted, false
 	}
 	// Brackets hug the value when idle; editing keeps a fixed field width.
 	field := st(ansi.Truncate(inner, maxInt(1, vw-6), "…"), fg, bg, bold)
@@ -2701,25 +2971,25 @@ func (m *model) cutNoteGroups() [][]string {
 	start, end, rerr := parseCutRange(rawStart, rawEnd, m.media.Duration)
 	switch {
 	case rerr != nil:
-		rangeNote = centeredNote("! ", colRed, rerr.Error(), colText, bw)
+		rangeNote = m.centeredNote("! ", m.pal().red, rerr.Error(), m.pal().text, bw)
 	case rawStart == "" && rawEnd == "":
-		rangeNote = centeredNote("• ", colCyan, "Set Start or End, or both. Leave one blank to cut from the start or to the end.", colMuted, bw)
+		rangeNote = m.centeredNote("• ", m.accent(), "Set Start or End, or both. Leave one blank to cut from the start or to the end.", m.pal().muted, bw)
 	default:
-		rangeNote = centeredNote("CUT  ", colBlue,
+		rangeNote = m.centeredNote("CUT  ", m.accent(),
 			fmt.Sprintf("%s → %s · %s clip · no re-encode", formatCutClock(start), formatCutClock(end), formatClipLength(end-start)),
-			colMuted, bw)
+			m.pal().muted, bw)
 	}
-	hint = centeredNote("• ", colCyan, "Fast cut: no re-encode, starts at the nearest keyframe before Start; the file can be longer than requested.", colMuted, bw)
+	hint = m.centeredNote("• ", m.accent(), "Fast cut: no re-encode, starts at the nearest keyframe before Start; the file can be longer than requested.", m.pal().muted, bw)
 
 	// Avoid printing the same validation error twice (live input error + status).
 	if !(m.status.kind == statusError && rerr != nil && m.status.text == rerr.Error()) {
 		switch m.status.kind {
 		case statusError:
-			status = centeredNote("! ", colRed, m.status.text, colText, bw)
+			status = m.centeredNote("! ", m.pal().red, m.status.text, m.pal().text, bw)
 		case statusNotice:
-			status = centeredNote("! ", colYellow, m.status.text, colText, bw)
+			status = m.centeredNote("! ", m.pal().yellow, m.status.text, m.pal().text, bw)
 		case statusInfo:
-			status = centeredNote("• ", colCyan, m.status.text, colText, bw)
+			status = m.centeredNote("• ", m.accent(), m.status.text, m.pal().text, bw)
 		}
 	}
 	return [][]string{hint, rangeNote, status}
@@ -2734,54 +3004,55 @@ func (m *model) settingsPanel() []string {
 		}
 		rows = append(rows, m.settingRow(row))
 	}
-	return m.renderPanel("Settings", colBlue, colBorder, rows, m.focus)
+	return m.renderPanel("Settings", m.accent(), m.pal().border, rows, m.focus)
 }
 
-// focusPrefix marks the focused list row with a small bar.
-func focusPrefix(active bool, bg color.Color) string {
+// focusPrefix marks the focused list row with a small bar in the screen
+// accent color.
+func (m *model) focusPrefix(active bool, bg color.Color) string {
 	if active {
-		return st("▌ ", colBlue, bg, true)
+		return st("▌ ", m.accent(), bg, true)
 	}
 	return bgSpaces(focusPrefixWidth, bg)
 }
 
 func (m *model) settingRow(row int) string {
 	active := m.focus == row
-	bg := color.Color(colBase)
+	bg := color.Color(m.pal().base)
 	if active {
-		bg = colRowBg
+		bg = m.pal().rowBg
 	}
-	labelStyle := lipgloss.NewStyle().Background(bg).Foreground(colText)
+	labelStyle := lipgloss.NewStyle().Background(bg).Foreground(m.pal().text)
 	if active {
-		labelStyle = labelStyle.Foreground(colBright).Bold(true)
+		labelStyle = labelStyle.Foreground(m.pal().bright).Bold(true)
 	}
 	label := labelStyle.Render(fmt.Sprintf("%-*s ", settingLabelWidth, settingLabels[row]))
 	vw := m.valueWidth()
 	value := fitANSI(m.settingValue(row, vw, active), vw, bg)
-	return focusPrefix(active, bg) + label + value + lipgloss.NewStyle().Background(bg).Render(" ")
+	return m.focusPrefix(active, bg) + label + value + lipgloss.NewStyle().Background(bg).Render(" ")
 }
 
 func (m *model) startRow() string {
 	active := m.focus == rowStart
-	bg := color.Color(colBase)
+	bg := color.Color(m.pal().base)
 	if active {
-		bg = colRowBg
+		bg = m.pal().rowBg
 	}
-	line := focusPrefix(active, bg) + st("▸ Start Encode", colGreen, bg, true)
+	line := m.focusPrefix(active, bg) + st("▸ Start Encode", m.accent(), bg, true)
 	if active {
-		line += st("   press enter to encode", colMuted, bg, false)
+		line += st("   press enter to encode", m.pal().muted, bg, false)
 	}
 	return fitANSI(line, m.innerWidth(), bg)
 }
 
-func cycleValue(text string, fg color.Color, width int, active, bold bool) string {
-	bg := color.Color(colBase)
+func (m *model) cycleValue(text string, fg color.Color, width int, active, bold bool) string {
+	bg := color.Color(m.pal().base)
 	if active {
-		bg = colRowBg
+		bg = m.pal().rowBg
 	}
-	arrow := color.Color(colMuted)
+	arrow := color.Color(m.pal().muted)
 	if active {
-		arrow = colBlue
+		arrow = m.accent()
 	}
 	innerMax := width - 4
 	if innerMax < 1 {
@@ -2794,19 +3065,19 @@ func cycleValue(text string, fg color.Color, width int, active, bold bool) strin
 }
 
 func (m *model) settingValue(row, vw int, active bool) string {
-	bg := color.Color(colBase)
+	bg := color.Color(m.pal().base)
 	if active {
-		bg = colRowBg
+		bg = m.pal().rowBg
 	}
 
 	switch row {
 	case rowFormat:
-		return cycleValue(m.format, colCyan, vw, active, true)
+		return m.cycleValue(m.format, m.accent(), vw, active, true)
 
 	case rowEncoder:
 		opts := m.catalog.EncodersForFormat(m.format)
 		if len(opts) == 0 {
-			return st(ansi.Truncate("no encoder for ."+m.format+" in this FFmpeg build", vw, "…"), colRed, bg, false)
+			return st(ansi.Truncate("no encoder for ."+m.format+" in this FFmpeg build", vw, "…"), m.pal().red, bg, false)
 		}
 		label := ""
 		for _, opt := range opts {
@@ -2818,30 +3089,30 @@ func (m *model) settingValue(row, vw int, active bool) string {
 		if label == "" {
 			label = "select an encoder"
 		}
-		return cycleValue(label, colBlue, vw, active, false)
+		return m.cycleValue(label, m.accent(), vw, active, false)
 
 	case rowGoal:
 		return m.goalValue(vw, active)
 
 	case rowScale:
-		return cycleValue(m.scale, colBright, vw, active, false)
+		return m.cycleValue(m.scale, m.pal().bright, vw, active, false)
 
 	case rowAudio:
-		val := cycleValue(m.audioBitrate, colBright, vw, active, false)
+		val := m.cycleValue(m.audioBitrate, m.pal().bright, vw, active, false)
 		if !m.media.HasAudio {
-			val += st("  no audio track", colMuted, bg, false)
+			val += st("  no audio track", m.pal().muted, bg, false)
 		}
 		return val
 
 	case rowTwoPass:
 		state := "off"
-		fg := color.Color(colMuted)
+		fg := color.Color(m.pal().muted)
 		if m.twoPass {
-			state, fg = "on", colGreen
+			state, fg = "on", m.pal().green
 		}
-		val := cycleValue(state, fg, vw, active, m.twoPass)
+		val := m.cycleValue(state, fg, vw, active, m.twoPass)
 		if !m.twoPassApplicable() {
-			val += st("  inactive · needs Goal + libx264/x265", colMuted, bg, false)
+			val += st("  inactive · needs Goal + libx264/x265", m.pal().muted, bg, false)
 		}
 		return val
 
@@ -2852,46 +3123,46 @@ func (m *model) settingValue(row, vw int, active bool) string {
 		path := m.outputInput.Value()
 		txt := ellipsizeMiddle(path, vw)
 		if active {
-			return st(txt, colBright, bg, true)
+			return st(txt, m.pal().bright, bg, true)
 		}
-		return st(txt, colText, bg, false)
+		return st(txt, m.pal().text, bg, false)
 	}
 	return ""
 }
 
 func (m *model) goalValue(vw int, active bool) string {
-	bg := color.Color(colBase)
+	bg := color.Color(m.pal().base)
 	if active {
-		bg = colRowBg
+		bg = m.pal().rowBg
 	}
-	bracketFg := color.Color(colMuted)
+	bracketFg := color.Color(m.pal().muted)
 	bracketBold := false
 	if active {
-		bracketFg = colBlue
+		bracketFg = m.accent()
 		bracketBold = true
 	}
 	if m.editing && m.editRow == rowGoal {
 		val := strings.TrimSpace(m.goalInput.Value())
 		out := st("[ ", bracketFg, bg, bracketBold) + m.goalInput.View() + st(" ]", bracketFg, bg, bracketBold)
 		if val != "" {
-			out += st(" MB", colMuted, bg, false)
+			out += st(" MB", m.pal().muted, bg, false)
 		}
 		return out
 	}
 	val := strings.TrimSpace(m.goalInput.Value())
 	inner := val
-	fg := color.Color(colBright)
+	fg := color.Color(m.pal().bright)
 	bold := true
 	if inner == "" {
 		inner = "blank = CRF"
-		fg = colMuted
+		fg = m.pal().muted
 		bold = false
 	}
 	// Brackets hug the value when idle; editing keeps a fixed field width.
 	field := st(ansi.Truncate(inner, maxInt(1, vw-6), "…"), fg, bg, bold)
 	out := st("[ ", bracketFg, bg, bracketBold) + field + st(" ]", bracketFg, bg, bracketBold)
 	if val != "" {
-		out += st(" MB", colMuted, bg, false)
+		out += st(" MB", m.pal().muted, bg, false)
 	}
 	return out
 }
@@ -2905,15 +3176,15 @@ func (m *model) settingsNoteGroups() [][]string {
 
 	goal, gerr := parseGoalValue(m.goalInput.Value())
 	if gerr != nil {
-		planOrErr = centeredNote("! ", colRed, gerr.Error(), colText, bw)
+		planOrErr = m.centeredNote("! ", m.pal().red, gerr.Error(), m.pal().text, bw)
 	} else {
 		plan, err := MakePlan(m.previewConfig(goal), m.catalog.Available)
 		if err != nil {
-			planOrErr = centeredNote("! ", colRed, err.Error(), colText, bw)
+			planOrErr = m.centeredNote("! ", m.pal().red, err.Error(), m.pal().text, bw)
 		} else {
-			planOrErr = centeredNote("PLAN  ", colBlue, planSummaryText(plan), colMuted, bw)
+			planOrErr = m.centeredNote("PLAN  ", m.accent(), planSummaryText(plan), m.pal().muted, bw)
 			if plan.Bitrate.Warning != "" {
-				warning = centeredNote("! ", colYellow, plan.Bitrate.Warning, colText, bw)
+				warning = m.centeredNote("! ", m.pal().yellow, plan.Bitrate.Warning, m.pal().text, bw)
 			}
 		}
 	}
@@ -2922,11 +3193,11 @@ func (m *model) settingsNoteGroups() [][]string {
 	if !(m.status.kind == statusError && gerr != nil && m.status.text == gerr.Error()) {
 		switch m.status.kind {
 		case statusError:
-			status = centeredNote("! ", colRed, m.status.text, colText, bw)
+			status = m.centeredNote("! ", m.pal().red, m.status.text, m.pal().text, bw)
 		case statusNotice:
-			status = centeredNote("! ", colYellow, m.status.text, colText, bw)
+			status = m.centeredNote("! ", m.pal().yellow, m.status.text, m.pal().text, bw)
 		case statusInfo:
-			status = centeredNote("• ", colCyan, m.status.text, colText, bw)
+			status = m.centeredNote("• ", m.accent(), m.status.text, m.pal().text, bw)
 		}
 	}
 	return [][]string{planOrErr, warning, status}
@@ -2967,15 +3238,15 @@ func (m *model) renderConfirmView() []string {
 	iw := m.innerWidth()
 	path := ellipsizeMiddle(m.pendingOutputPath(), maxInt(8, iw-4))
 	rows := []string{
-		fitANSI(st("  "+path, colBright, colBase, true), iw, colBase),
-		fitANSI("", iw, colBase),
-		fitANSI(st("  This file already exists. Overwrite it?", colText, colBase, false), iw, colBase),
-		fitANSI(st("  Press y to overwrite, or n / esc to keep it.", colMuted, colBase, false), iw, colBase),
+		fitANSI(st("  "+path, m.pal().bright, m.pal().base, true), iw, m.pal().base),
+		fitANSI("", iw, m.pal().base),
+		fitANSI(st("  This file already exists. Overwrite it?", m.pal().text, m.pal().base, false), iw, m.pal().base),
+		fitANSI(st("  Press y to overwrite, or n / esc to keep it.", m.pal().muted, m.pal().base, false), iw, m.pal().base),
 	}
-	panel := m.renderPanel("Overwrite existing file?", colYellow, colYellow, rows, -1)
+	panel := m.renderPanel("Overwrite existing file?", m.pal().yellow, m.pal().yellow, rows, -1)
 	withLogo := m.useLogo(2+1+len(panel), m.editorBodyRows())
 	lines := m.dashboardHeader(withLogo)
-	lines = append(lines, fitANSI("", bw, colBase))
+	lines = append(lines, fitANSI("", bw, m.pal().base))
 	lines = append(lines, panel...)
 	return lines
 }
@@ -2988,7 +3259,7 @@ func (m *model) renderEncodingView() []string {
 	panel := m.encodingPanel()
 	var warning []string
 	if m.job == jobEncode && m.plan.Bitrate.Warning != "" {
-		warning = centeredNote("! ", colYellow, m.plan.Bitrate.Warning, colText, bw)
+		warning = m.centeredNote("! ", m.pal().yellow, m.plan.Bitrate.Warning, m.pal().text, bw)
 	}
 
 	compactFixed := 2 + 1 + len(panel)
@@ -3000,7 +3271,7 @@ func (m *model) renderEncodingView() []string {
 	warning = fitNoteGroups(notesBudget, bw, warning)
 
 	lines := m.dashboardHeader(withLogo)
-	lines = append(lines, fitANSI("", bw, colBase))
+	lines = append(lines, fitANSI("", bw, m.pal().base))
 	lines = append(lines, panel...)
 	lines = append(lines, warning...)
 	return lines
@@ -3026,40 +3297,50 @@ func (m *model) encodeProgressPanel() []string {
 	srcMax := avail / 2
 	dstMax := avail - srcMax
 	row := "  " +
-		st(ellipsizeMiddle(filepath.Base(cfg.InputPath), srcMax), colText, colBase, false) +
-		st("  →  ", colCyan, colBase, false) +
-		st(ellipsizeMiddle(filepath.Base(cfg.OutputPath), dstMax), colBright, colBase, true)
-	rows = append(rows, fitANSI(row, iw, colBase))
+		st(ellipsizeMiddle(filepath.Base(cfg.InputPath), srcMax), m.pal().text, m.pal().base, false) +
+		st("  →  ", m.accent(), m.pal().base, false) +
+		st(ellipsizeMiddle(filepath.Base(cfg.OutputPath), dstMax), m.pal().bright, m.pal().base, true)
+	rows = append(rows, fitANSI(row, iw, m.pal().base))
 
 	// Settings summary.
-	rows = append(rows, fitANSI(st("  "+encodingSummary(m.plan), colMuted, colBase, false), iw, colBase))
-	rows = append(rows, fitANSI("", iw, colBase))
+	rows = append(rows, fitANSI(st("  "+encodingSummary(m.plan), m.pal().muted, m.pal().base, false), iw, m.pal().base))
+	rows = append(rows, fitANSI("", iw, m.pal().base))
 
 	// Pass heading with canceling indicator.
 	passText := "  Encoding video"
 	if m.encodingPasses > 1 {
 		passText = fmt.Sprintf("  Pass %d of %d", m.encodingPass, m.encodingPasses)
 	}
-	left := st(passText, colCyan, colBase, true)
+	left := st(passText, m.accent(), m.pal().base, true)
 	right := ""
 	if m.state == stateCanceling {
-		right = st("stopping ffmpeg… ", colOrange, colBase, true)
+		right = st("stopping ffmpeg… ", m.pal().orange, m.pal().base, true)
 	}
-	rows = append(rows, joinSides(left, right, iw, colBase))
+	rows = append(rows, joinSides(left, right, iw, m.pal().base))
 
 	// Progress bar.
-	bar := m.progress.ViewAs(m.percent)
-	rows = append(rows, fitANSI(" "+bar+" ", iw, colBase))
-	rows = append(rows, fitANSI("", iw, colBase))
+	bar := m.progressBar()
+	rows = append(rows, fitANSI(" "+bar+" ", iw, m.pal().base))
+	rows = append(rows, fitANSI("", iw, m.pal().base))
 
 	// Live statistics, centered.
 	rows = append(rows, m.progressStatsRow())
 
 	// Output path.
 	outPath := ellipsizeMiddle(cfg.OutputPath, maxInt(8, iw-12))
-	rows = append(rows, fitANSI(st("  Output  ", colMuted, colBase, false)+st(outPath, colText, colBase, false), iw, colBase))
+	rows = append(rows, fitANSI(st("  Output  ", m.pal().muted, m.pal().base, false)+st(outPath, m.pal().text, m.pal().base, false), iw, m.pal().base))
 
-	return m.renderPanel("Encoding", colYellow, colBorder, rows, -1)
+	return m.renderPanel("Encoding", m.accent(), m.pal().border, rows, -1)
+}
+
+// progressBar draws the progress bar and percentage in the current screen
+// accent color.
+func (m *model) progressBar() string {
+	acc := m.accent()
+	m.progress.EmptyColor = m.pal().border
+	m.progress.FullColor = acc
+	m.progress.PercentageStyle = lipgloss.NewStyle().Foreground(acc).Background(m.pal().base).Bold(true)
+	return m.progress.ViewAs(m.percent)
 }
 
 // progressStatsRow shows speed, elapsed time and ETA, shared by encode and
@@ -3073,10 +3354,10 @@ func (m *model) progressStatsRow() string {
 	if m.hasETA {
 		eta = formatClock(m.eta.Seconds())
 	}
-	stats := st("Speed ", colMuted, colBase, false) + st(speed, colCyan, colBase, true) +
-		st("    Elapsed ", colMuted, colBase, false) + st(formatClock(m.elapsed.Seconds()), colBright, colBase, true) +
-		st("    ETA ", colMuted, colBase, false) + st(eta, colBright, colBase, true)
-	return centerANSI(stats, m.innerWidth(), colBase)
+	stats := st("Speed ", m.pal().muted, m.pal().base, false) + st(speed, m.accent(), m.pal().base, true) +
+		st("    Elapsed ", m.pal().muted, m.pal().base, false) + st(formatClock(m.elapsed.Seconds()), m.pal().bright, m.pal().base, true) +
+		st("    ETA ", m.pal().muted, m.pal().base, false) + st(eta, m.pal().bright, m.pal().base, true)
+	return centerANSI(stats, m.innerWidth(), m.pal().base)
 }
 
 func (m *model) cutProgressPanel() []string {
@@ -3092,38 +3373,38 @@ func (m *model) cutProgressPanel() []string {
 	srcMax := avail / 2
 	dstMax := avail - srcMax
 	row := "  " +
-		st(ellipsizeMiddle(filepath.Base(cfg.InputPath), srcMax), colText, colBase, false) +
-		st("  →  ", colCyan, colBase, false) +
-		st(ellipsizeMiddle(filepath.Base(cfg.OutputPath), dstMax), colBright, colBase, true)
-	rows = append(rows, fitANSI(row, iw, colBase))
+		st(ellipsizeMiddle(filepath.Base(cfg.InputPath), srcMax), m.pal().text, m.pal().base, false) +
+		st("  →  ", m.accent(), m.pal().base, false) +
+		st(ellipsizeMiddle(filepath.Base(cfg.OutputPath), dstMax), m.pal().bright, m.pal().base, true)
+	rows = append(rows, fitANSI(row, iw, m.pal().base))
 
 	// Cut summary: range, clip length, and the fact that streams are copied.
 	summary := fmt.Sprintf("%s → %s · %s clip · no re-encode",
 		formatCutClock(cfg.Start), formatCutClock(cfg.End), formatClipLength(cfg.ClipLength))
-	rows = append(rows, fitANSI(st("  "+summary, colMuted, colBase, false), iw, colBase))
-	rows = append(rows, fitANSI("", iw, colBase))
+	rows = append(rows, fitANSI(st("  "+summary, m.pal().muted, m.pal().base, false), iw, m.pal().base))
+	rows = append(rows, fitANSI("", iw, m.pal().base))
 
 	// Heading with canceling indicator.
-	left := st("  Cutting video", colCyan, colBase, true)
+	left := st("  Cutting video", m.accent(), m.pal().base, true)
 	right := ""
 	if m.state == stateCanceling {
-		right = st("stopping ffmpeg… ", colOrange, colBase, true)
+		right = st("stopping ffmpeg… ", m.pal().orange, m.pal().base, true)
 	}
-	rows = append(rows, joinSides(left, right, iw, colBase))
+	rows = append(rows, joinSides(left, right, iw, m.pal().base))
 
 	// Progress bar.
-	bar := m.progress.ViewAs(m.percent)
-	rows = append(rows, fitANSI(" "+bar+" ", iw, colBase))
-	rows = append(rows, fitANSI("", iw, colBase))
+	bar := m.progressBar()
+	rows = append(rows, fitANSI(" "+bar+" ", iw, m.pal().base))
+	rows = append(rows, fitANSI("", iw, m.pal().base))
 
 	// Live statistics, centered.
 	rows = append(rows, m.progressStatsRow())
 
 	// Output path.
 	outPath := ellipsizeMiddle(cfg.OutputPath, maxInt(8, iw-12))
-	rows = append(rows, fitANSI(st("  Output  ", colMuted, colBase, false)+st(outPath, colText, colBase, false), iw, colBase))
+	rows = append(rows, fitANSI(st("  Output  ", m.pal().muted, m.pal().base, false)+st(outPath, m.pal().text, m.pal().base, false), iw, m.pal().base))
 
-	return m.renderPanel("Cutting", colYellow, colBorder, rows, -1)
+	return m.renderPanel("Cutting", m.accent(), m.pal().border, rows, -1)
 }
 
 func encodingSummary(plan EncodePlan) string {
@@ -3160,11 +3441,11 @@ func (m *model) renderCompleteView() []string {
 	if cut {
 		doneLabel = "Cut finished"
 	}
-	row0 := st("  ✓ ", colGreen, colBase, true) +
-		st(doneLabel, colBright, colBase, true) +
-		st("  ·  "+formatClock(res.Elapsed.Seconds())+" elapsed", colMuted, colBase, false)
-	rows = append(rows, fitANSI(row0, iw, colBase))
-	rows = append(rows, fitANSI("", iw, colBase))
+	row0 := st("  "+iconDone+" ", m.pal().green, m.pal().base, true) +
+		st(doneLabel, m.pal().bright, m.pal().base, true) +
+		st("  ·  "+formatClock(res.Elapsed.Seconds())+" elapsed", m.pal().muted, m.pal().base, false)
+	rows = append(rows, fitANSI(row0, iw, m.pal().base))
+	rows = append(rows, fitANSI("", iw, m.pal().base))
 
 	labelW := 13
 	valW := iw - labelW - 3
@@ -3172,9 +3453,9 @@ func (m *model) renderCompleteView() []string {
 		valW = 8
 	}
 	addRow := func(label, value string, fg color.Color, bold bool) {
-		lbl := st(fmt.Sprintf("  %-*s", labelW, label), colMuted, colBase, false)
-		val := st(ellipsizeMiddle(value, valW), fg, colBase, bold)
-		rows = append(rows, fitANSI(lbl+" "+fitANSI(val, valW, colBase), iw, colBase))
+		lbl := st(fmt.Sprintf("  %-*s", labelW, label), m.pal().muted, m.pal().base, false)
+		val := st(ellipsizeMiddle(value, valW), fg, m.pal().base, bold)
+		rows = append(rows, fitANSI(lbl+" "+fitANSI(val, valW, m.pal().base), iw, m.pal().base))
 	}
 	// Long output paths wrap onto extra lines so the full path stays visible.
 	addPathRow := func(label, value string) {
@@ -3192,56 +3473,56 @@ func (m *model) renderCompleteView() []string {
 		indent := strings.Repeat(" ", 2+labelW+1)
 		for i, chunk := range chunks {
 			if i == 0 {
-				lbl := st(fmt.Sprintf("  %-*s", labelW, label), colMuted, colBase, false)
-				val := fitANSI(st(chunk, colBright, colBase, false), valW, colBase)
-				rows = append(rows, fitANSI(lbl+" "+val, iw, colBase))
+				lbl := st(fmt.Sprintf("  %-*s", labelW, label), m.pal().muted, m.pal().base, false)
+				val := fitANSI(st(chunk, m.pal().bright, m.pal().base, false), valW, m.pal().base)
+				rows = append(rows, fitANSI(lbl+" "+val, iw, m.pal().base))
 			} else {
-				rows = append(rows, fitANSI(st(indent+chunk, colBright, colBase, false), iw, colBase))
+				rows = append(rows, fitANSI(st(indent+chunk, m.pal().bright, m.pal().base, false), iw, m.pal().base))
 			}
 		}
 	}
 
 	addPathRow("Output path", res.OutputPath)
-	addRow("Final size", formatBytes(res.OutputSize), colCyan, true)
+	addRow("Final size", formatBytes(res.OutputSize), m.pal().green, true)
 
 	if cut {
 		cc := m.cutPlan.Config
-		addRow("Clip", fmt.Sprintf("%s → %s · %s", formatCutClock(cc.Start), formatCutClock(cc.End), formatClipLength(cc.ClipLength)), colText, false)
+		addRow("Clip", fmt.Sprintf("%s → %s · %s", formatCutClock(cc.Start), formatCutClock(cc.End), formatClipLength(cc.ClipLength)), m.pal().text, false)
 		if res.OutputDuration > 0 {
 			fileVal := formatCutClock(res.OutputDuration)
 			if extra := res.OutputDuration - cc.ClipLength; extra > 0.05 {
 				fileVal += fmt.Sprintf(" · +%s lead-in", formatClipLength(extra))
 			}
-			addRow("File length", fileVal, colText, false)
+			addRow("File length", fileVal, m.pal().text, false)
 		}
 	} else if cfg.GoalMB > 0 {
 		targetBytes := int64(math.Round(cfg.GoalMB * bytesPerMB))
 		delta := res.OutputSize - targetBytes
 		switch {
 		case delta > 0:
-			addRow("Target size", fmt.Sprintf("%s goal · over by %s", formatBytes(targetBytes), formatBytes(delta)), colOrange, true)
+			addRow("Target size", fmt.Sprintf("%s goal · over by %s", formatBytes(targetBytes), formatBytes(delta)), m.pal().orange, true)
 		case delta < 0:
-			addRow("Target size", fmt.Sprintf("%s goal · under by %s", formatBytes(targetBytes), formatBytes(-delta)), colGreen, false)
+			addRow("Target size", fmt.Sprintf("%s goal · under by %s", formatBytes(targetBytes), formatBytes(-delta)), m.pal().green, false)
 		default:
-			addRow("Target size", formatBytes(targetBytes)+" goal · on target", colGreen, false)
+			addRow("Target size", formatBytes(targetBytes)+" goal · on target", m.pal().green, false)
 		}
 	} else {
-		addRow("Target size", "not set · quality (CRF) mode", colMuted, false)
+		addRow("Target size", "not set · quality (CRF) mode", m.pal().muted, false)
 	}
 
 	if m.media.SizeBytes > 0 {
 		saved := (1 - float64(res.OutputSize)/float64(m.media.SizeBytes)) * 100
 		if res.OutputSize <= m.media.SizeBytes {
-			fg := color.Color(colGreen)
+			fg := color.Color(m.pal().green)
 			if saved < 0.05 {
-				fg = colMuted
+				fg = m.pal().muted
 			}
 			addRow("Saved", fmt.Sprintf("%.1f%% vs original (%s → %s)", saved, formatBytes(m.media.SizeBytes), formatBytes(res.OutputSize)), fg, false)
 		} else {
-			addRow("Saved", fmt.Sprintf("%.1f%% vs original (%s larger)", saved, formatBytes(res.OutputSize-m.media.SizeBytes)), colOrange, false)
+			addRow("Saved", fmt.Sprintf("%.1f%% vs original (%s larger)", saved, formatBytes(res.OutputSize-m.media.SizeBytes)), m.pal().orange, false)
 		}
 	} else {
-		addRow("Saved", "n/a · original size unknown", colMuted, false)
+		addRow("Saved", "n/a · original size unknown", m.pal().muted, false)
 	}
 	timeLabel := "Encode time"
 	panelTitle := "Encode complete"
@@ -3249,12 +3530,12 @@ func (m *model) renderCompleteView() []string {
 		timeLabel = "Cut time"
 		panelTitle = "Cut complete"
 	}
-	addRow(timeLabel, formatClock(res.Elapsed.Seconds()), colText, false)
+	addRow(timeLabel, formatClock(res.Elapsed.Seconds()), m.pal().text, false)
 
-	panel := m.renderPanel(panelTitle, colGreen, colBorder, rows, -1)
+	panel := m.renderPanel(panelTitle, m.pal().green, m.pal().border, rows, -1)
 	withLogo := m.useLogo(2+1+len(panel), m.editorBodyRows())
 	lines := m.dashboardHeader(withLogo)
-	lines = append(lines, fitANSI("", bw, colBase))
+	lines = append(lines, fitANSI("", bw, m.pal().base))
 	lines = append(lines, panel...)
 	return lines
 }
@@ -3282,12 +3563,12 @@ func (m *model) renderFailedView() []string {
 	}
 
 	note := "Any partial output file was removed. Your source file is unchanged."
-	noteColor := color.Color(colMuted)
+	noteColor := color.Color(m.pal().muted)
 	if m.result.CleanupErr != nil {
 		note = fmt.Sprintf("The partial output could not be removed: %v. Your source file is unchanged.", m.result.CleanupErr)
-		noteColor = colOrange
+		noteColor = m.pal().orange
 	}
-	noteLines := centeredNote("", colBase, note, noteColor, bw)
+	noteLines := m.centeredNote("", m.pal().base, note, noteColor, bw)
 
 	// panelRows counts the float rows for a chosen number of detail lines.
 	panelRows := func(nDetail int) int {
@@ -3322,25 +3603,25 @@ func (m *model) renderFailedView() []string {
 	rows := make([]string, 0, panelRows(nDetail))
 	for i, part := range errLines {
 		if i == 0 {
-			rows = append(rows, fitANSI(st("  ✗ ", colRed, colBase, true)+st(part, colBright, colBase, true), iw, colBase))
+			rows = append(rows, fitANSI(st("  "+iconFailed+" ", m.pal().red, m.pal().base, true)+st(part, m.pal().bright, m.pal().base, true), iw, m.pal().base))
 		} else {
-			rows = append(rows, fitANSI("    "+st(part, colBright, colBase, true), iw, colBase))
+			rows = append(rows, fitANSI("    "+st(part, m.pal().bright, m.pal().base, true), iw, m.pal().base))
 		}
 	}
 	if hasDetail && nDetail > 0 {
-		rows = append(rows, fitANSI("", iw, colBase))
-		rows = append(rows, fitANSI(st("  ffmpeg output", colMuted, colBase, false), iw, colBase))
+		rows = append(rows, fitANSI("", iw, m.pal().base))
+		rows = append(rows, fitANSI(st("  ffmpeg output", m.pal().muted, m.pal().base, false), iw, m.pal().base))
 		for _, part := range detailLines[len(detailLines)-nDetail:] {
-			rows = append(rows, fitANSI("    "+st(part, colText, colBase, false), iw, colBase))
+			rows = append(rows, fitANSI("    "+st(part, m.pal().text, m.pal().base, false), iw, m.pal().base))
 		}
 	}
 	panelTitle := "Encode failed"
 	if cut {
 		panelTitle = "Cut failed"
 	}
-	panel := m.renderPanel(panelTitle, colRed, colBorder, rows, -1)
+	panel := m.renderPanel(panelTitle, m.pal().red, m.pal().border, rows, -1)
 	lines := m.dashboardHeader(withLogo)
-	lines = append(lines, fitANSI("", bw, colBase))
+	lines = append(lines, fitANSI("", bw, m.pal().base))
 	lines = append(lines, panel...)
 	lines = append(lines, keptNotes...)
 	return lines

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"image/color"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1003,7 +1004,7 @@ func TestDashboardLayout(t *testing.T) {
 	lines := strings.Split(plain, "\n")
 
 	// Slim header on top, key hints at the bottom; no extra editor chrome.
-	if !strings.Contains(lines[0], "T-encode · settings") || !strings.Contains(lines[0], "● READY") || !strings.Contains(lines[0], " 1/8 ") {
+	if !strings.Contains(lines[0], "T-encode · ▶ encode") || !strings.Contains(lines[0], "● READY") || !strings.Contains(lines[0], " 1/8 ") {
 		t.Errorf("header missing section, position, or state badge: %q", lines[0])
 	}
 	if !strings.Contains(lines[31], "[↑/↓] move  [←/→] change  [enter] edit/start  [esc] home  [q] quit") {
@@ -1113,7 +1114,7 @@ func TestDashboardLayout(t *testing.T) {
 	m.beginEncode(plan)
 	encPlain := assertScreenShape(t, m, 100, 32)
 	encLines := strings.Split(encPlain, "\n")
-	if !strings.Contains(encLines[0], "T-encode · encoding") || !strings.Contains(encLines[0], "● ENCODING") || !strings.Contains(encLines[0], " pass 1/2 ") {
+	if !strings.Contains(encLines[0], "T-encode · ▶ encoding") || !strings.Contains(encLines[0], "● ENCODING") || !strings.Contains(encLines[0], " pass 1/2 ") {
 		t.Errorf("encoding header wrong: %q", encLines[0])
 	}
 	if !strings.Contains(encPlain, "╭─ Encoding ") {
@@ -1239,8 +1240,8 @@ func TestHomeMenuPagesAndDefaults(t *testing.T) {
 	plain := assertScreenShape(t, m, 100, 32)
 	for _, want := range []string{
 		"T-encode · home", "● READY", "█████", "terminal video encoder",
-		"╭─ Menu ", "Encode a video", "Cut a video", "Settings", "Help", "Quit",
-		"▌ Encode a video", "[↑/↓] move  [enter] open  [q] quit",
+		"╭─ Menu ", "▶ Encode a video", "✂ Cut a video", "⚙ Settings", "? Help", "✕ Quit",
+		"▌ ▶ Encode a video", "[↑/↓] move  [enter] open  [q] quit",
 	} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("home view missing %q:\n%s", want, plain)
@@ -1278,9 +1279,10 @@ func TestHomeMenuPagesAndDefaults(t *testing.T) {
 	}
 	plain = assertScreenShape(t, m, 100, 32)
 	for _, want := range []string{
-		"T-encode · settings", "defaults for new videos", "╭─ Defaults ",
-		"▌ Format", "Encoder", "Scale", "Audio Bitrate", "2-Pass",
-		"These defaults are used for the next video you open.",
+		"T-encode · ⚙ settings", "video defaults, themes and icons",
+		"╭─ Encoding ", "╭─ Appearance ",
+		"▌ Format", "Encoder", "Scale", "Audio Bitrate", "2-Pass", "Preset", "‹ Custom ›", "Theme", "Icons",
+		"These video defaults are used for the next video you open.",
 		"[↑/↓] move  [←/→] change  [esc] back  [q] quit",
 	} {
 		if !strings.Contains(plain, want) {
@@ -1331,7 +1333,7 @@ func TestHomeMenuPagesAndDefaults(t *testing.T) {
 	}
 	plain = assertScreenShape(t, m, 100, 32)
 	for _, want := range []string{
-		"T-encode · help", "keys and quick guide", "╭─ Help ",
+		"T-encode · ? help", "keys and quick guide", "╭─ Help ",
 		"Cut", "Goal Size", "2-Pass", "Cancel", "[esc] back  [q] quit",
 	} {
 		if !strings.Contains(plain, want) {
@@ -1409,7 +1411,7 @@ func TestHomePagesFitSmallScreen(t *testing.T) {
 
 	m.state = stateDefaults
 	plain = assertScreenShape(t, m, 64, 20)
-	for _, want := range []string{"╭─ Defaults ", "Format", "Encoder", "Scale", "Audio Bitrate", "2-Pass", "[esc] back"} {
+	for _, want := range []string{"╭─ Encoding ", "Format", "Encoder", "Scale", "Audio Bitrate", "2-Pass", "Preset", "‹ Custom ›", "╭─ Appearance ", "Theme", "Icons", "[esc] back"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("64x20 defaults missing %q:\n%s", want, plain)
 		}
@@ -1420,6 +1422,135 @@ func TestHomePagesFitSmallScreen(t *testing.T) {
 	for _, want := range []string{"╭─ Help ", "Encode", "Cut", "Goal Size", "Output", "Quit", "[esc] back"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("64x20 help missing %q:\n%s", want, plain)
+		}
+	}
+}
+
+func TestSettingsGroups(t *testing.T) {
+	// The Settings page has two groups: Encoding with the video defaults and
+	// Appearance with the theme and icon settings. Each note sits under its
+	// own group.
+	check := func(t *testing.T, m *model, w, h int, wantVideoNote bool) {
+		t.Helper()
+		m.Update(tea.WindowSizeMsg{Width: w, Height: h})
+		m.state = stateDefaults
+		m.defaultsFocus = defFormat
+		plain := assertScreenShape(t, m, w, h)
+		lines := strings.Split(plain, "\n")
+		findLine := func(from int, sub string) int {
+			t.Helper()
+			for i := from; i < len(lines); i++ {
+				if strings.Contains(lines[i], sub) {
+					return i
+				}
+			}
+			t.Fatalf("%dx%d settings missing %q:\n%s", w, h, sub, plain)
+			return -1
+		}
+		panelBottom := func(top int) int {
+			t.Helper()
+			for i := top + 1; i < len(lines); i++ {
+				if strings.Contains(lines[i], "╰") {
+					return i
+				}
+			}
+			t.Fatalf("%dx%d settings has no panel bottom after line %d:\n%s", w, h, top, plain)
+			return -1
+		}
+
+		encTop := findLine(0, "╭─ Encoding ")
+		encBottom := panelBottom(encTop)
+		encRows := strings.Join(lines[encTop+1:encBottom], "\n")
+		for _, want := range []string{"Format", "Encoder", "Scale", "Audio Bitrate", "2-Pass", "Preset"} {
+			if !strings.Contains(encRows, want) {
+				t.Errorf("%dx%d Encoding group missing %q:\n%s", w, h, want, plain)
+			}
+		}
+		if strings.Contains(encRows, "Icons") || strings.Contains(encRows, "Theme") {
+			t.Errorf("%dx%d Theme and Icons rows should not sit in the Encoding group:\n%s", w, h, plain)
+		}
+
+		appTop := findLine(encBottom+1, "╭─ Appearance ")
+		appBottom := panelBottom(appTop)
+		appRows := strings.Join(lines[appTop+1:appBottom], "\n")
+		for _, want := range []string{"Theme", "‹ Tokyo Night ›", "Icons", "‹ "} {
+			if !strings.Contains(appRows, want) {
+				t.Errorf("%dx%d Appearance group missing %q:\n%s", w, h, want, plain)
+			}
+		}
+
+		// The video note sits under Encoding, the icon note under Appearance.
+		// At 64x20 the six Encoding rows leave room for the Appearance note
+		// only, so the video note hides there.
+		encNote := strings.Join(lines[encBottom+1:appTop], "\n")
+		if wantVideoNote && !strings.Contains(encNote, "These video defaults are used for the next video you open.") {
+			t.Errorf("%dx%d video note is not under the Encoding group:\n%s", w, h, plain)
+		}
+		if !wantVideoNote && strings.Contains(plain, "These video defaults") {
+			t.Errorf("%dx%d video note should hide behind the Appearance note:\n%s", w, h, plain)
+		}
+		appNote := strings.Join(lines[appBottom+1:], "\n")
+		if !strings.Contains(appNote, "T-encode Icons font") || strings.Contains(encNote, "T-encode Icons font") {
+			t.Errorf("%dx%d icon note is not under the Appearance group:\n%s", w, h, plain)
+		}
+		if !strings.Contains(plain, " 1/8 ") || !strings.Contains(plain, "▌ Format") {
+			t.Errorf("%dx%d settings should focus Format in the Encoding group:\n%s", w, h, plain)
+		}
+	}
+	m := newHomeModel(uiCatalog(), t.TempDir())
+	for _, size := range []struct {
+		w, h          int
+		wantVideoNote bool
+	}{{64, 20, false}, {80, 24, true}, {100, 32, true}} {
+		check(t, m, size.w, size.h, size.wantVideoNote)
+	}
+
+	// Up from the first row wraps to Icons in the Appearance group; Down
+	// returns to Format in the Encoding group.
+	m.Update(tea.WindowSizeMsg{Width: 64, Height: 20})
+	m.defaultsFocus = defFormat
+	pressUp(m)
+	if m.defaultsFocus != defIcons {
+		t.Errorf("Up from Format: defaultsFocus = %d, want %d", m.defaultsFocus, defIcons)
+	}
+	plain := assertScreenShape(t, m, 64, 20)
+	if !strings.Contains(plain, "▌ Icons") || !strings.Contains(plain, " 8/8 ") {
+		t.Errorf("Icons row should be focused in the Appearance group:\n%s", plain)
+	}
+	pressDown(m)
+	if m.defaultsFocus != defFormat {
+		t.Errorf("Down from Icons: defaultsFocus = %d, want %d", m.defaultsFocus, defFormat)
+	}
+	plain = assertScreenShape(t, m, 64, 20)
+	if !strings.Contains(plain, "▌ Format") || !strings.Contains(plain, " 1/8 ") {
+		t.Errorf("Format row should be focused in the Encoding group:\n%s", plain)
+	}
+
+	// At 64x26 both notes show without the wordmark; at 64x27 the wordmark
+	// fits above both groups and all notes.
+	m.Update(tea.WindowSizeMsg{Width: 64, Height: 26})
+	m.defaultsFocus = defIcons
+	plain = assertScreenShape(t, m, 64, 26)
+	for _, want := range []string{
+		"╭─ Encoding ", "╭─ Appearance ", "▌ Icons", " 8/8 ", "‹ Tokyo Night ›",
+		"These video defaults are used for the next video you open.", "T-encode Icons font",
+	} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("64x26 settings missing %q:\n%s", want, plain)
+		}
+	}
+	if strings.Contains(plain, "██") {
+		t.Errorf("64x26 settings should not show the wordmark:\n%s", plain)
+	}
+	m.Update(tea.WindowSizeMsg{Width: 64, Height: 27})
+	m.defaultsFocus = defIcons
+	plain = assertScreenShape(t, m, 64, 27)
+	for _, want := range []string{
+		"██", "╭─ Encoding ", "╭─ Appearance ", "▌ Icons", " 8/8 ", "‹ Tokyo Night ›",
+		"These video defaults are used for the next video you open.", "T-encode Icons font",
+	} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("64x27 settings missing %q:\n%s", want, plain)
 		}
 	}
 }
@@ -1495,7 +1626,7 @@ func TestCutFlowAndViews(t *testing.T) {
 	}
 	plain := assertScreenShape(t, m, 100, 32)
 	for _, want := range []string{
-		"T-encode · cut", " 1/4 ● READY", "█████", "b_clip.mp4", "10.00 MB · 00:01:00 · 1920×1080",
+		"T-encode · ✂ cut", " 1/4 ● READY", "█████", "b_clip.mp4", "10.00 MB · 00:01:00 · 1920×1080",
 		"╭─ Cut ", "▌ Start", "End", "Output Path", "▸ Start Cut",
 		"[ blank = 00:00:00 ]", "[ blank = 00:01:00 ]", "b_clip_cut.mp4",
 		"Set Start or End, or both.", "Fast cut: no re-encode, starts at the nearest keyframe before Start;", "longer than requested.",
@@ -1638,7 +1769,7 @@ func TestCutFlowAndViews(t *testing.T) {
 	}
 	plain = assertScreenShape(t, m, 100, 32)
 	for _, want := range []string{
-		"T-encode · cutting", "● CUTTING", " cut ", "╭─ Cutting ", "Cutting video",
+		"T-encode · ✂ cutting", "● CUTTING", " cut ", "╭─ Cutting ", "Cutting video",
 		"00:00:02 → 00:00:08 · 6.0 s clip · no re-encode", "clip_cut.mp4",
 		"[c] cancel  [ctrl+c] cancel & quit",
 	} {
@@ -1682,7 +1813,7 @@ func TestCutFlowAndViews(t *testing.T) {
 	m.result = EncodeResult{Success: true, OutputPath: "clip_cut.mp4", OutputSize: 2 * bytesPerMB, OutputDuration: 9.035, Elapsed: 3 * time.Second}
 	plain = assertScreenShape(t, m, 100, 32)
 	for _, want := range []string{
-		"T-encode · complete", "● COMPLETE", " 100% ", "╭─ Cut complete ", "Cut finished",
+		"T-encode · ✓ complete", "● COMPLETE", " 100% ", "╭─ Cut complete ", "Cut finished",
 		"clip_cut.mp4", "2.00 MB", "00:00:02 → 00:00:08 · 6.0 s", "File length", "00:00:09.035 · +3.0 s lead-in",
 		"80.0% vs original (10.00 MB → 2.00 MB)",
 		"Cut time", "00:00:03", "[r] edit cut  [q] quit  [esc] home",
@@ -1718,7 +1849,7 @@ func TestCutFlowAndViews(t *testing.T) {
 	}
 	plain = assertScreenShape(t, m, 100, 32)
 	for _, want := range []string{
-		"T-encode · failed", "● FAILED", "╭─ Cut failed ", "ffmpeg could not finish the cut", "ffmpeg output",
+		"T-encode · ✗ failed", "● FAILED", "╭─ Cut failed ", "ffmpeg could not finish the cut", "ffmpeg output",
 		"No such file or directory", "Any partial output file was removed", "[r] edit cut  [q] quit  [esc] home",
 	} {
 		if !strings.Contains(plain, want) {
@@ -1837,7 +1968,7 @@ func TestCutScreenFitsSmallScreen(t *testing.T) {
 
 	plain := assertScreenShape(t, m, 64, 20)
 	for _, want := range []string{
-		"T-encode · cut", " 1/4 ● READY", "╭─ Cut ", "▌ Start", "End", "Output Path", "▸ Start Cut",
+		"T-encode · ✂ cut", " 1/4 ● READY", "╭─ Cut ", "▌ Start", "End", "Output Path", "▸ Start Cut",
 		"[ blank = 00:00:00 ]", "[ blank = 00:01:00 ]",
 		"Fast cut: no re-encode", "Set Start or End, or both.",
 		"[↑/↓] move  [enter] edit/start  [esc] home  [q] quit",
@@ -1899,7 +2030,7 @@ func TestCutScreenFitsSmallScreen(t *testing.T) {
 	m.result = EncodeResult{Success: true, OutputPath: filepath.Join(dir, "clip_cut.mp4"), OutputSize: 2 * bytesPerMB, OutputDuration: 9.035, Elapsed: 3 * time.Second}
 	plain = assertScreenShape(t, m, 64, 20)
 	for _, want := range []string{
-		"T-encode · complete", " 100% ● COMPLETE", "╭─ Cut complete ", "Cut finished",
+		"T-encode · ✓ complete", " 100% ● COMPLETE", "╭─ Cut complete ", "Cut finished",
 		"Clip", "00:00:02 → 00:00:08 · 6.0 s", "File length", "00:00:09.035 · +3.0 s lead-in",
 		"Cut time", "[r] edit cut  [q] quit  [esc] home",
 	} {
@@ -1959,5 +2090,211 @@ func TestLogoSpellsTEncode(t *testing.T) {
 	hyphenRow := logoGlyphs['t'][2] + " " + logoGlyphs['-'][2] + " " + logoGlyphs['e'][2]
 	if !strings.HasPrefix(logo[2], hyphenRow) {
 		t.Errorf("logo row 3 should start with T-encode's hyphen, got %q", logo[2])
+	}
+}
+
+func TestPlainSymbolIconsAndScreenAccents(t *testing.T) {
+	// Every icon is one cell wide, so the row and header layout stays exact.
+	icons := map[string]string{
+		"encode": iconEncode, "cut": iconCut, "settings": iconSettings,
+		"help": iconHelp, "quit": iconQuit, "done": iconDone, "failed": iconFailed,
+	}
+	for name, icon := range icons {
+		if w := ansi.StringWidth(icon); w != 1 {
+			t.Errorf("%s icon %q width = %d, want 1", name, icon, w)
+		}
+	}
+
+	pal := themes[defaultTheme].pal
+	dir := makePickerTree(t)
+	header := func(m *model) string {
+		return strings.Split(plainView(m), "\n")[0]
+	}
+	checkAccent := func(where string, m *model, want color.Color) {
+		t.Helper()
+		if got := m.accent(); got != want {
+			t.Errorf("%s accent = %v, want %v", where, got, want)
+		}
+	}
+
+	// 64x20 home shows all five icons next to their labels and descriptions.
+	home := newHomeModel(uiCatalog(), dir)
+	home.Update(tea.WindowSizeMsg{Width: 64, Height: 20})
+	plain := assertScreenShape(t, home, 64, 20)
+	for _, want := range []string{
+		"▌ ▶ Encode a video", "pick a video file and encode it",
+		"✂ Cut a video", "cut out a clip, no re-encode",
+		"⚙ Settings", "themes, icons and video defaults",
+		"? Help", "keys and quick guide",
+		"✕ Quit", "close T-encode",
+	} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("64x20 home missing %q:\n%s", want, plain)
+		}
+	}
+	checkAccent("home", home, pal.blue)
+	if h := header(home); !strings.Contains(h, "T-encode · home") || strings.Contains(h, "▶") {
+		t.Errorf("home header = %q, want no section icon", h)
+	}
+
+	// Each home icon carries the accent color of the screen it opens.
+	wantItems := []struct {
+		icon   string
+		accent accentKey
+		label  string
+	}{
+		{iconEncode, accentBlue, "Encode a video"},
+		{iconCut, accentYellow, "Cut a video"},
+		{iconSettings, accentPurple, "Settings"},
+		{iconHelp, accentCyan, "Help"},
+		{iconQuit, accentRed, "Quit"},
+	}
+	if len(homeItems) != len(wantItems) {
+		t.Fatalf("homeItems = %d, want %d", len(homeItems), len(wantItems))
+	}
+	for i, want := range wantItems {
+		item := homeItems[i]
+		if item.style.icon != want.icon || item.style.accent != want.accent || item.label != want.label {
+			t.Errorf("homeItems[%d] = %q %v %q, want %q %v %q", i, item.style.icon, item.style.accent, item.label, want.icon, want.accent, want.label)
+		}
+	}
+
+	// Encode screen: blue accent, play icon in the header.
+	enc, _ := newUIModel(t) // opens on the encode screen at 100x32
+	if enc.state != stateSettings {
+		t.Fatalf("newUIModel state = %v, want encode settings", enc.state)
+	}
+	checkAccent("encode", enc, pal.blue)
+	if h := header(enc); !strings.Contains(h, "T-encode · ▶ encode") {
+		t.Errorf("encode header = %q", h)
+	}
+	// The editing cursor takes the accent of the screen too.
+	enc.focus = rowGoal
+	pressEnter(enc)
+	if !enc.editing {
+		t.Fatal("Enter on Goal Size should start editing")
+	}
+	if got := enc.goalInput.Styles().Cursor.Color; got != pal.blue {
+		t.Errorf("encode edit cursor = %v, want blue", got)
+	}
+	pressEscape(enc)
+	if enc.editing {
+		t.Fatal("Esc should cancel editing the goal field")
+	}
+
+	// Settings (defaults) page: purple accent, gear icon in the header.
+	def := newHomeModel(uiCatalog(), dir)
+	def.Update(tea.WindowSizeMsg{Width: 100, Height: 32})
+	pressDown(def)
+	pressDown(def)
+	pressEnter(def)
+	if def.state != stateDefaults {
+		t.Fatalf("state = %v, want defaults", def.state)
+	}
+	checkAccent("settings", def, pal.purple)
+	if h := header(def); !strings.Contains(h, "T-encode · ⚙ settings") {
+		t.Errorf("settings header = %q", h)
+	}
+
+	// Help page: cyan accent, question-mark icon in the header.
+	help := newHomeModel(uiCatalog(), dir)
+	help.Update(tea.WindowSizeMsg{Width: 100, Height: 32})
+	pressDown(help)
+	pressDown(help)
+	pressDown(help)
+	pressEnter(help)
+	if help.state != stateHelp {
+		t.Fatalf("state = %v, want help", help.state)
+	}
+	checkAccent("help", help, pal.cyan)
+	if h := header(help); !strings.Contains(h, "T-encode · ? help") {
+		t.Errorf("help header = %q", h)
+	}
+
+	// Cut flow: the picker and the cut screen both use the yellow accent and
+	// the scissors icon; the encode picker uses blue and the play icon.
+	cut := newHomeModel(uiCatalog(), dir)
+	cut.Update(tea.WindowSizeMsg{Width: 100, Height: 32})
+	pressDown(cut) // Cut a video
+	pressEnter(cut)
+	if cut.picker == nil || !cut.pickForCut {
+		t.Fatal("Cut a video should open the cut picker")
+	}
+	checkAccent("cut picker", cut, pal.yellow)
+	if h := header(cut); !strings.Contains(h, "T-encode · ✂ open video") {
+		t.Errorf("cut picker header = %q", h)
+	}
+	pressRune(cut, '/')
+	if cut.picker == nil || !cut.picker.editing {
+		t.Fatal("/ should open the picker path field")
+	}
+	if got := cut.picker.pathInput.Styles().Cursor.Color; got != pal.yellow {
+		t.Errorf("cut picker cursor = %v, want yellow", got)
+	}
+	pressEscape(cut)
+	if cut.picker == nil || cut.picker.editing {
+		t.Fatal("Esc should close the picker path field and keep the picker open")
+	}
+	pickerMoveTo(t, cut, entryFile, "b_clip.mp4")
+	pressEnter(cut)
+	cutMedia := uiMedia(dir)
+	cutMedia.InputPath = filepath.Join(dir, "b_clip.mp4")
+	cutMedia.FileName = "b_clip.mp4"
+	cut.Update(probeDoneMsg{path: cutMedia.InputPath, media: cutMedia})
+	if cut.state != stateCut {
+		t.Fatalf("state = %v, want cut", cut.state)
+	}
+	checkAccent("cut", cut, pal.yellow)
+	if h := header(cut); !strings.Contains(h, "T-encode · ✂ cut") {
+		t.Errorf("cut header = %q", h)
+	}
+	pressEnter(cut) // focus is on Start
+	if !cut.cutEditing || cut.cutEditRow != cutRowStart {
+		t.Fatal("Enter on Start should start editing")
+	}
+	if got := cut.cutStartInput.Styles().Cursor.Color; got != pal.yellow {
+		t.Errorf("cut edit cursor = %v, want yellow", got)
+	}
+	pressEscape(cut)
+	if cut.cutEditing {
+		t.Fatal("Esc should cancel editing the cut Start")
+	}
+
+	// Working screens keep their job accent: blue encoding, yellow cutting.
+	enc.state = stateEncoding
+	enc.job = jobEncode
+	checkAccent("encoding", enc, pal.blue)
+	if h := header(enc); !strings.Contains(h, "T-encode · ▶ encoding") {
+		t.Errorf("encoding header = %q", h)
+	}
+	cut.state = stateEncoding
+	cut.job = jobCut
+	checkAccent("cutting", cut, pal.yellow)
+	if h := header(cut); !strings.Contains(h, "T-encode · ✂ cutting") {
+		t.Errorf("cutting header = %q", h)
+	}
+
+	// Completion is green and failure is red; both still fit 100x32.
+	enc.state = stateComplete
+	enc.percent = 1
+	enc.result = EncodeResult{Success: true, OutputPath: filepath.Join(dir, "clip.mp4"), OutputSize: bytesPerMB, Elapsed: time.Second}
+	checkAccent("complete", enc, pal.green)
+	if plain = assertScreenShape(t, enc, 100, 32); !strings.Contains(plain, "T-encode · ✓ complete") {
+		t.Errorf("complete header missing:\n%s", plain)
+	}
+	enc.state = stateFailed
+	enc.result = EncodeResult{Err: errors.New("boom")}
+	checkAccent("failed", enc, pal.red)
+	if plain = assertScreenShape(t, enc, 100, 32); !strings.Contains(plain, "T-encode · ✗ failed") {
+		t.Errorf("failed header missing:\n%s", plain)
+	}
+
+	// The overwrite question uses the yellow warning accent on any screen.
+	conf, _ := newUIModel(t)
+	conf.confirmOverwrite = true
+	conf.pendingPlan = EncodePlan{Config: EncodeConfig{InputPath: filepath.Join(dir, "clip.mov"), OutputPath: filepath.Join(dir, "out.mp4"), Format: "mp4"}}
+	checkAccent("confirm", conf, pal.yellow)
+	if h := header(conf); !strings.Contains(h, "● CONFIRM") {
+		t.Errorf("confirm header = %q", h)
 	}
 }
