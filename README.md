@@ -18,8 +18,9 @@ re-encoding.
 
 ## Requirements
 
-- FFmpeg and `ffprobe` on `PATH`, in a usual install folder, or in the folder
-  that holds the T-encode program.
+- FFmpeg and `ffprobe` on `PATH`, or in the folder that holds the T-encode
+  program. On Windows, T-encode also checks the current PATH from the registry
+  and usual install folders such as `C:\ffmpeg\bin`.
 - Go 1.26 or newer to build from source.
 
 ## Build
@@ -32,9 +33,11 @@ go build -o tencode .       # Linux / macOS
 ## Run
 
 ```sh
-tencode.exe                 # open the home menu
-tencode.exe video.mp4       # start with a video
+tencode.exe                 # Windows: open the home menu
+tencode.exe video.mp4       # Windows: start with a video
+./tencode                   # Linux / macOS: open the home menu
+./tencode video.mp4         # Linux / macOS: start with a video
 ```
 
-Run `tencode.exe --help` to see the keys, the cut rules, and the encode
-defaults.
+Run `tencode.exe --help` (or `./tencode --help`) to see the keys, the cut
+rules, and the encode defaults.
