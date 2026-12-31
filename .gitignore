@@ -1,0 +1,15 @@
+# Built binaries
+/tencode
+/tencode.exe
+/tencode-*
+/tencode_*
+/tencode.app/
+/dist/
+
+# Freebuff Desktop local files
+/.freebuff/
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+*.swp
