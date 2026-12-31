@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 300" width="1280" height="300" role="img" aria-label="T-encode — terminal video encoder and cutter, powered by FFmpeg">
+  <defs>
+    <linearGradient id="wordmark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3d59a1"/>
+      <stop offset="1" stop-color="#7a4fd0"/>
+    </linearGradient>
+    <radialGradient id="glowA" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#7aa2f7" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#7aa2f7" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowB" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#bb9af7" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#bb9af7" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="card">
+      <rect x="4" y="4" width="1272" height="292" rx="22"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#card)">
+    <rect x="4" y="4" width="1272" height="292" fill="#f5f7fe"/>
+    <ellipse cx="300" cy="30" rx="460" ry="190" fill="url(#glowA)"/>
+    <ellipse cx="980" cy="280" rx="460" ry="190" fill="url(#glowB)"/>
+  </g>
+  <rect x="4.5" y="4.5" width="1271" height="291" rx="21.5" fill="none" stroke="#d3dbf3"/>
+
+  <g fill="url(#wordmark)">
+      <rect x="265" y="60" width="14" height="14" rx="2"/>
+      <rect x="281" y="60" width="14" height="14" rx="2"/>
+      <rect x="297" y="60" width="14" height="14" rx="2"/>
+      <rect x="313" y="60" width="14" height="14" rx="2"/>
+      <rect x="329" y="60" width="14" height="14" rx="2"/>
+      <rect x="457" y="60" width="14" height="14" rx="2"/>
+      <rect x="473" y="60" width="14" height="14" rx="2"/>
+      <rect x="489" y="60" width="14" height="14" rx="2"/>
+      <rect x="505" y="60" width="14" height="14" rx="2"/>
+      <rect x="521" y="60" width="14" height="14" rx="2"/>
+      <rect x="553" y="60" width="14" height="14" rx="2"/>
+      <rect x="617" y="60" width="14" height="14" rx="2"/>
+      <rect x="665" y="60" width="14" height="14" rx="2"/>
+      <rect x="681" y="60" width="14" height="14" rx="2"/>
+      <rect x="697" y="60" width="14" height="14" rx="2"/>
+      <rect x="761" y="60" width="14" height="14" rx="2"/>
+      <rect x="777" y="60" width="14" height="14" rx="2"/>
+      <rect x="793" y="60" width="14" height="14" rx="2"/>
+      <rect x="841" y="60" width="14" height="14" rx="2"/>
+      <rect x="857" y="60" width="14" height="14" rx="2"/>
+      <rect x="873" y="60" width="14" height="14" rx="2"/>
+      <rect x="889" y="60" width="14" height="14" rx="2"/>
+      <rect x="937" y="60" width="14" height="14" rx="2"/>
+      <rect x="953" y="60" width="14" height="14" rx="2"/>
+      <rect x="969" y="60" width="14" height="14" rx="2"/>
+      <rect x="985" y="60" width="14" height="14" rx="2"/>
+      <rect x="1001" y="60" width="14" height="14" rx="2"/>
+      <rect x="297" y="76" width="14" height="14" rx="2"/>
+      <rect x="457" y="76" width="14" height="14" rx="2"/>
+      <rect x="553" y="76" width="14" height="14" rx="2"/>
+      <rect x="569" y="76" width="14" height="14" rx="2"/>
+      <rect x="617" y="76" width="14" height="14" rx="2"/>
+      <rect x="649" y="76" width="14" height="14" rx="2"/>
+      <rect x="713" y="76" width="14" height="14" rx="2"/>
+      <rect x="745" y="76" width="14" height="14" rx="2"/>
+      <rect x="809" y="76" width="14" height="14" rx="2"/>
+      <rect x="841" y="76" width="14" height="14" rx="2"/>
+      <rect x="905" y="76" width="14" height="14" rx="2"/>
+      <rect x="937" y="76" width="14" height="14" rx="2"/>
+      <rect x="297" y="92" width="14" height="14" rx="2"/>
+      <rect x="377" y="92" width="14" height="14" rx="2"/>
+      <rect x="393" y="92" width="14" height="14" rx="2"/>
+      <rect x="409" y="92" width="14" height="14" rx="2"/>
+      <rect x="457" y="92" width="14" height="14" rx="2"/>
+      <rect x="473" y="92" width="14" height="14" rx="2"/>
+      <rect x="489" y="92" width="14" height="14" rx="2"/>
+      <rect x="505" y="92" width="14" height="14" rx="2"/>
+      <rect x="553" y="92" width="14" height="14" rx="2"/>
+      <rect x="585" y="92" width="14" height="14" rx="2"/>
+      <rect x="617" y="92" width="14" height="14" rx="2"/>
+      <rect x="649" y="92" width="14" height="14" rx="2"/>
+      <rect x="745" y="92" width="14" height="14" rx="2"/>
+      <rect x="809" y="92" width="14" height="14" rx="2"/>
+      <rect x="841" y="92" width="14" height="14" rx="2"/>
+      <rect x="905" y="92" width="14" height="14" rx="2"/>
+      <rect x="937" y="92" width="14" height="14" rx="2"/>
+      <rect x="953" y="92" width="14" height="14" rx="2"/>
+      <rect x="969" y="92" width="14" height="14" rx="2"/>
+      <rect x="985" y="92" width="14" height="14" rx="2"/>
+      <rect x="297" y="108" width="14" height="14" rx="2"/>
+      <rect x="457" y="108" width="14" height="14" rx="2"/>
+      <rect x="553" y="108" width="14" height="14" rx="2"/>
+      <rect x="601" y="108" width="14" height="14" rx="2"/>
+      <rect x="617" y="108" width="14" height="14" rx="2"/>
+      <rect x="649" y="108" width="14" height="14" rx="2"/>
+      <rect x="713" y="108" width="14" height="14" rx="2"/>
+      <rect x="745" y="108" width="14" height="14" rx="2"/>
+      <rect x="809" y="108" width="14" height="14" rx="2"/>
+      <rect x="841" y="108" width="14" height="14" rx="2"/>
+      <rect x="905" y="108" width="14" height="14" rx="2"/>
+      <rect x="937" y="108" width="14" height="14" rx="2"/>
+      <rect x="297" y="124" width="14" height="14" rx="2"/>
+      <rect x="457" y="124" width="14" height="14" rx="2"/>
+      <rect x="473" y="124" width="14" height="14" rx="2"/>
+      <rect x="489" y="124" width="14" height="14" rx="2"/>
+      <rect x="505" y="124" width="14" height="14" rx="2"/>
+      <rect x="521" y="124" width="14" height="14" rx="2"/>
+      <rect x="553" y="124" width="14" height="14" rx="2"/>
+      <rect x="617" y="124" width="14" height="14" rx="2"/>
+      <rect x="665" y="124" width="14" height="14" rx="2"/>
+      <rect x="681" y="124" width="14" height="14" rx="2"/>
+      <rect x="697" y="124" width="14" height="14" rx="2"/>
+      <rect x="761" y="124" width="14" height="14" rx="2"/>
+      <rect x="777" y="124" width="14" height="14" rx="2"/>
+      <rect x="793" y="124" width="14" height="14" rx="2"/>
+      <rect x="841" y="124" width="14" height="14" rx="2"/>
+      <rect x="857" y="124" width="14" height="14" rx="2"/>
+      <rect x="873" y="124" width="14" height="14" rx="2"/>
+      <rect x="889" y="124" width="14" height="14" rx="2"/>
+      <rect x="937" y="124" width="14" height="14" rx="2"/>
+      <rect x="953" y="124" width="14" height="14" rx="2"/>
+      <rect x="969" y="124" width="14" height="14" rx="2"/>
+      <rect x="985" y="124" width="14" height="14" rx="2"/>
+      <rect x="1001" y="124" width="14" height="14" rx="2"/>
+  </g>
+
+  <text x="640" y="190" text-anchor="middle" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="23" font-weight="500" letter-spacing="0.4" fill="#24283b">Terminal video encoder and cutter, powered by FFmpeg</text>
+
+  <rect x="500" y="214" width="280" height="42" rx="21" fill="#ffffff" stroke="#c5cfea"/>
+  <text x="640" y="241" text-anchor="middle" font-family="'Cascadia Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18"><tspan fill="#7a4fd0">$ </tspan><tspan fill="#1a1b26" font-weight="700">tencode</tspan><tspan fill="#5c6784"> video.mp4</tspan></text>
+</svg>

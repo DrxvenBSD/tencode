@@ -1,0 +1,36 @@
+name: Bug report
+description: Something does not work as expected.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Also tell us what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open T-encode
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system, terminal, and FFmpeg version.
+      placeholder: |
+        OS: Windows 11
+        Terminal: Windows Terminal 1.21
+        FFmpeg: 7.1
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: T-encode version or commit
+      placeholder: Output of `git log -1 --oneline`

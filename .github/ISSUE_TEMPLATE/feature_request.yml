@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest an idea or a change.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does it solve?
+      description: Tell us about the situation where the current app is not enough.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What should happen?
+      description: Describe the change you would like to see.
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Alternatives or notes
+      description: Other ways to solve it, examples, or extra details.
