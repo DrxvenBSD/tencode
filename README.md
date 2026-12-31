@@ -239,3 +239,10 @@ under the Appearance group.
 
 Bug reports, ideas, and pull requests are welcome. See
 [CONTRIBUTING.md](CONTRIBUTING.md) for the short guide.
+
+---
+
+> [!NOTE]
+> AI was used to create this project and thanks to Freebuff for making something like this possible.
+>
+> More about the them on their website: https://freebuff.com/
