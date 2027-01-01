@@ -240,6 +240,12 @@ under the Appearance group.
 Bug reports, ideas, and pull requests are welcome. See
 [CONTRIBUTING.md](CONTRIBUTING.md) for the short guide.
 
+## License
+
+T-encode is released under the [MIT License](LICENSE). The five icons in
+`assets/` come from [SVG Repo](https://www.svgrepo.com/) and keep their own
+licenses.
+
 ---
 
 > [!NOTE]
