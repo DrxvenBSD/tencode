@@ -33,4 +33,4 @@ body:
     id: version
     attributes:
       label: T-encode version or commit
-      placeholder: Output of `git log -1 --oneline`
+      placeholder: Release name (like v1.0.0) or output of `git log -1 --oneline`

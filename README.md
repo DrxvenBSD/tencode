@@ -81,6 +81,12 @@ flowchart TD
 
 ## Quick start
 
+Download a prebuilt binary for Windows, Linux, or macOS from
+[Releases](https://github.com/DrxvenBSD/tencode/releases). On Linux and macOS,
+make the file executable first (`chmod +x <file>`). Rename the file to
+`tencode.exe` on Windows or `tencode` on Linux and macOS to use the commands
+below as shown.
+
 Build from source:
 
 ```sh
