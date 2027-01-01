@@ -22,6 +22,10 @@ go test ./...
 gofmt -l .
 ```
 
+A source build reports `dev` for `--version`. Releases are built by
+`.github/workflows/release.yml` when a `v*` tag is pushed. The workflow sets
+the version from the tag with `-ldflags "-X main.version=<tag>"`.
+
 A few things to keep in mind:
 
 - The interface is keyboard-only (no mouse). Keep new actions on keys, and

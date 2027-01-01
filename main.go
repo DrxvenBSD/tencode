@@ -13,10 +13,22 @@ import (
 	"github.com/charmbracelet/x/term"
 )
 
-const usageText = `T-encode - terminal video encoder
+// version is the release tag, set at build time with
+// -ldflags "-X main.version=v1.0.1". Source builds show "dev".
+var version = "dev"
+
+func helpText() string {
+	return fmt.Sprintf(usageFormat, version)
+}
+
+const usageFormat = `T-encode %s - terminal video encoder
 
 Usage:
   T-encode [video-file]
+
+Options:
+  -h, --help      show this help
+  -v, --version   show the version
 
 Run T-encode without a file name (or double-click tencode.exe) to open the
 home menu. From there you can encode or cut a video, change the default
@@ -76,17 +88,21 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 1 {
 		fmt.Fprintln(stderr, "T-encode: expected exactly one video file")
 		fmt.Fprintln(stderr)
-		fmt.Fprint(stderr, usageText)
+		fmt.Fprint(stderr, helpText())
 		return 2
 	}
 	if len(args) == 1 {
-		if args[0] == "-h" || args[0] == "--help" {
-			fmt.Fprint(stdout, usageText)
+		switch args[0] {
+		case "-h", "--help":
+			fmt.Fprint(stdout, helpText())
+			return 0
+		case "-v", "--version":
+			fmt.Fprintf(stdout, "T-encode %s\n", version)
 			return 0
 		}
 		if strings.HasPrefix(args[0], "-") && args[0] != "-" {
 			fmt.Fprintf(stderr, "T-encode: unknown option %q\n\n", args[0])
-			fmt.Fprint(stderr, usageText)
+			fmt.Fprint(stderr, helpText())
 			return 2
 		}
 	}
@@ -197,7 +213,7 @@ func runProgram(m *model, stderr io.Writer, usageOnNoTTY bool) int {
 		if usageOnNoTTY && isTTYOpenError(err) {
 			fmt.Fprintln(stderr, "T-encode: needs an interactive terminal. Pass a video file instead: T-encode [video-file]")
 			fmt.Fprintln(stderr)
-			fmt.Fprint(stderr, usageText)
+			fmt.Fprint(stderr, helpText())
 			return 2
 		}
 		fmt.Fprintf(stderr, "T-encode: %v\n", err)

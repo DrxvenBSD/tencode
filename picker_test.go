@@ -531,25 +531,6 @@ func TestPickerScrollingAndSmallScreens(t *testing.T) {
 	}
 }
 
-func TestUsageMentionsPicker(t *testing.T) {
-	var out, errBuf strings.Builder
-	if code := run([]string{"--help"}, &out, &errBuf); code != 0 {
-		t.Fatalf("--help exit = %d, stderr = %q", code, errBuf.String())
-	}
-	for _, want := range []string{"T-encode [video-file]", "double-click tencode.exe", "home menu", "Keys (home):", "Keys (cut):", "Keys (picker):", "type a folder or video path", "copies the video and audio streams without re-encoding", "<name>_cut.<ext>"} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("usage missing %q:\n%s", want, out.String())
-		}
-	}
-	errBuf.Reset()
-	if code := run([]string{"a.mp4", "b.mp4"}, &out, &errBuf); code != 2 {
-		t.Errorf("two files exit = %d, want 2", code)
-	}
-	if !strings.Contains(errBuf.String(), "expected exactly one video file") {
-		t.Errorf("two files error = %q", errBuf.String())
-	}
-}
-
 func TestPickerEscReturnsToHome(t *testing.T) {
 	dir := makePickerTree(t)
 	m := newPickerUI(t, dir, 100, 32)

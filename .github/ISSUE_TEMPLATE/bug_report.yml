@@ -32,5 +32,6 @@ body:
   - type: input
     id: version
     attributes:
-      label: T-encode version or commit
-      placeholder: Release name (like v1.0.0) or output of `git log -1 --oneline`
+      label: T-encode version
+      description: Output of `tencode --version` (`tencode.exe --version` on Windows), or the release name for older builds.
+      placeholder: T-encode v1.0.1

@@ -103,9 +103,10 @@ tencode.exe video.mp4       # Windows: start with a video
 ./tencode video.mp4         # Linux / macOS: start with a video
 ```
 
-Run `tencode.exe --help` (or `./tencode --help`) to see the keys, the cut
-rules, and the encode defaults. You can also drop a video file or a folder
-onto `tencode.exe`.
+Run `tencode.exe --version` (or `./tencode --version`) to see which build
+you have, for example `T-encode v1.0.1`. Run `tencode.exe --help` (or
+`./tencode --help`) to see the keys, the cut rules, and the encode defaults.
+You can also drop a video file or a folder onto `tencode.exe`.
 
 ## Presets
 
