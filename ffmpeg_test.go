@@ -401,7 +401,7 @@ func TestPassArgsTwoPassAndOutputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasAdjacent(p1, "-pass", "1") || !hasAdjacent(p1, "-passlogfile", "LOGPREFIX") {
+	if !hasAdjacent(p1, "-pass:v", "1") || !hasAdjacent(p1, "-passlogfile:v", "LOGPREFIX") {
 		t.Errorf("pass 1 flags missing: %v", p1)
 	}
 	if !hasAdjacent(p1, "-b:v", "2213k") {
@@ -428,7 +428,7 @@ func TestPassArgsTwoPassAndOutputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"-pass", "2", "-passlogfile", "LOGPREFIX", "-b:v", "2213k"} {
+	for _, want := range []string{"-pass:v", "2", "-passlogfile:v", "LOGPREFIX", "-b:v", "2213k"} {
 		if !hasFlag(p2, want) {
 			t.Errorf("pass 2 missing %q: %v", want, p2)
 		}

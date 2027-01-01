@@ -519,7 +519,9 @@ func (p EncodePlan) PassArgs(pass int, passlogPrefix, nullDev string) ([]string,
 	args = append(args, "-pix_fmt", "yuv420p")
 
 	if p.UseTwoPass {
-		args = append(args, "-pass", strconv.Itoa(pass), "-passlogfile", passlogPrefix)
+		// Qualify the options for video: newer FFmpeg applies a plain -pass to
+		// every output stream, and the audio encoder then fails to open a pass log.
+		args = append(args, "-pass:v", strconv.Itoa(pass), "-passlogfile:v", passlogPrefix)
 	}
 
 	if pass1 {
